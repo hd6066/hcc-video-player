@@ -1,5 +1,8 @@
 import { Capacitor } from '@capacitor/core';
+
+/** Android shell helpers (official Capacitor plugins). On the web these fall back or report unavailable. */
 const native = () => Capacitor.isNativePlatform();
+
 export async function lockOrientation(kind: 'landscape' | 'portrait' | 'unlock'): Promise<boolean> {
   try {
     if (native()) {
@@ -14,13 +17,15 @@ export async function lockOrientation(kind: 'landscape' | 'portrait' | 'unlock')
     return true;
   } catch { return false; }
 }
+
 export async function currentOrientation(): Promise<'landscape' | 'portrait'> {
   return screen.orientation?.type?.startsWith('landscape') || window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
 }
+
 export async function setImmersive(on: boolean): Promise<void> {
   if (!native()) return;
   try {
     const { StatusBar } = await import('@capacitor/status-bar');
     if (on) await StatusBar.hide(); else await StatusBar.show();
-  } catch { /* ignore */ }
+  } catch { /* plugin missing: ignore */ }
 }

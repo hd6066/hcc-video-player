@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap } from 'lucide-react';
 import { db } from '../db';
@@ -7,6 +8,7 @@ import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
 import { useSettings } from '../settings';
 import type { MediaItem } from '../types';
+import { autoCheck, type UpdateInfo } from '../lib/update';
 
 function Rail({ title, items, to }: { title: string; items: MediaItem[]; to?: string }) {
   const pos = usePositions();
@@ -43,6 +45,8 @@ export default function Home() {
   }, [], [] as MediaItem[]);
   const favs = useLiveQuery(() => db.media.where('favorite').equals(1).and((m) => !m.private).limit(12).toArray(), [], [] as MediaItem[]);
   const total = useLiveQuery(() => db.media.where('private').equals(0).count(), [], 0);
+  const [upd, setUpd] = useState<UpdateInfo | null>(null);
+  useEffect(() => { void autoCheck().then(setUpd); }, []);
 
   const tile = (icon: React.ReactNode, label: string, on: () => void) => (
     <button onClick={on} className="flex flex-col items-center gap-2 rounded-2xl bg-surface p-3 text-xs active:scale-95"><span className="text-secondary">{icon}</span>{label}</button>);
@@ -60,6 +64,7 @@ export default function Home() {
         {cfg.admin.features.downloads && tile(<Download />, 'Downloads', () => nav('/downloads'))}
         {cfg.edu.enabled && cfg.admin.features.edu && tile(<GraduationCap />, 'Learning', () => nav('/learning'))}
       </div>
+      {upd && <button onClick={() => nav('/settings/update')} className="mb-3 flex w-full items-center justify-between rounded-xl bg-primary/20 px-3 py-2.5 text-left text-sm"><span>New version available (build {upd.build})</span><span className="text-secondary">Update</span></button>}
       {prog && <div className="mb-3 rounded-xl bg-surface p-3 text-xs">Importing {prog.done}/{prog.total} · {prog.current}</div>}
       <Rail title="Continue watching" items={cont} to="/continue" />
       <Rail title="Recently played" items={recent} to="/recent" />

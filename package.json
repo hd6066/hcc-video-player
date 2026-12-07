@@ -10,16 +10,17 @@
     "cap:sync": "npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/browser": "^6.0.6",
     "@capacitor/core": "^6.2.4",
+    "@capacitor/screen-orientation": "^6.0.4",
+    "@capacitor/status-bar": "^6.0.3",
     "dashjs": "^4.7.4",
     "dexie": "^4.0.8",
     "dexie-react-hooks": "^4.4.0",
     "hls.js": "^1.5.15",
     "lucide-react": "^1.88.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "@capacitor/screen-orientation": "^6.0.4",
-    "@capacitor/status-bar": "^6.0.3"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@capacitor/android": "^6.1.2",

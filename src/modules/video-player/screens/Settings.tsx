@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Activity, Archive, Brain, Cpu, GraduationCap, HardDrive, Hand, Headphones, Layers, Lock, Palette, Play, ShieldCheck, Subtitles, UserCog,
+  Activity, Archive, RefreshCw, Brain, Cpu, GraduationCap, HardDrive, Hand, Headphones, Layers, Lock, Palette, Play, ShieldCheck, Subtitles, UserCog,
 } from 'lucide-react';
 import { Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { patchSettings, useSettings, type GestureAction } from '../settings';
@@ -9,8 +9,9 @@ import { PROFILE_INFO, applyProfile, saveCustomProfile } from '../profiles';
 import { WEB_UNAVAILABLE, audioSupport, codecMatrix, containerSupport, detectCaps, type CodecRow } from '../lib/caps';
 import { nativeEngineAvailable } from '../lib/native';
 import { toast } from '../lib/toast';
+import { APP_BUILD } from '../lib/update';
 import type { AspectMode } from '../types';
-import { SecuritySettings, StorageScreen, BackupScreen, AISettings, AdminScreen } from './SettingsSystem';
+import { SecuritySettings, StorageScreen, BackupScreen, AISettings, AdminScreen, UpdateScreen } from './SettingsSystem';
 
 export function SettingsRouter() {
   const sub = useRoute().parts[1];
@@ -28,6 +29,7 @@ export function SettingsRouter() {
     case 'ai': return <AISettings />;
     case 'admin': return <AdminScreen />;
     case 'edu': return <EduSettings />;
+    case 'update': return <UpdateScreen />;
     default: return <Hub />;
   }
 }
@@ -47,6 +49,7 @@ function Hub() {
     ['AI (optional)', 'Backend endpoint & limits', <Brain size={18} />, 'ai'],
     ['Educational mode', 'Notes, quizzes, analytics', <GraduationCap size={18} />, 'edu'],
     ['Admin controls', 'Feature flags, limits, role', <UserCog size={18} />, 'admin'],
+    ['App update', `Installed build ${APP_BUILD || 'dev'} · check for a new version`, <RefreshCw size={18} />, 'update'],
   ];
   return (
     <Screen title="Settings" noBack>

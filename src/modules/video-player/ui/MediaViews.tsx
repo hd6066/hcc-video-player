@@ -47,11 +47,17 @@ export interface BrowserProps {
 export function MediaBrowser({ items, view, selecting, selected, onToggle, onLongPress, queue }: BrowserProps) {
   const pos = usePositions();
   const timer = useRef<number>();
+  const longFired = useRef(false);
+  const start = useRef({ x: 0, y: 0 });
+  const stop = () => clearTimeout(timer.current);
   const handlers = (m: MediaItem) => ({
-    onClick: () => (selecting ? onToggle(m.key) : openMedia(m, queue)),
-    onPointerDown: () => { timer.current = window.setTimeout(() => onLongPress(m.key), 450); },
-    onPointerUp: () => clearTimeout(timer.current),
-    onPointerLeave: () => clearTimeout(timer.current),
+    onClick: () => { if (longFired.current) { longFired.current = false; return; } if (selecting) onToggle(m.key); else openMedia(m, queue); },
+    onPointerDown: (e: React.PointerEvent) => {
+      longFired.current = false; start.current = { x: e.clientX, y: e.clientY };
+      timer.current = window.setTimeout(() => { longFired.current = true; onLongPress(m.key); }, 450);
+    },
+    onPointerMove: (e: React.PointerEvent) => { if (Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) stop(); },
+    onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
   const prog = (m: MediaItem) => { const p = pos.get(m.key); return p && !p.completed && m.duration ? p.position / m.duration : 0; };

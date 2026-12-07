@@ -68,7 +68,9 @@ export async function pickFolder(): Promise<PickedFile[]> {
       return out;
     } catch { return []; }
   }
-  const files = await pickFilesInput({ directory: true });
+  // Android WebView / most mobile browsers cannot pick a folder: be explicit instead of pretending.
+  toast('This device/WebView cannot pick a whole folder. Select the video files instead (long-press to multi-select). Full folder scan needs the native Android plugin.', 6000);
+  const files = await pickFilesInput({ multiple: true, accept: 'video/*,audio/*,.mkv,.srt,.vtt,.ass,.ssa,.ts,.3gp' });
   return files.map((file) => {
     const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
     const parts = rel.split('/'); parts.pop();

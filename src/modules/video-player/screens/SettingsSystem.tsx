@@ -10,6 +10,7 @@ import { exportBackup, restoreBackup } from '../lib/backup';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { pickFilesInput } from '../lib/files';
+import { APP_BUILD, cachedUpdate, checkUpdate, openUpdate, type UpdateInfo } from '../lib/update';
 import { usedBytes } from '../lib/downloads';
 
 /** PIN gate for protected settings: only shown when a PIN exists. */
@@ -131,5 +132,34 @@ export function AdminScreen() {
         <Empty text="In the Hariom App these controls should be driven by real HCC accounts via setHccBridge(). Here they are local and can be changed by anyone who can open Settings (PIN-gated if a PIN is set)." />
       </Screen>
     </Protected>
+  );
+}
+
+export function UpdateScreen() {
+  const [info, setInfo] = useState<UpdateInfo | null>(cachedUpdate());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const check = async () => {
+    setBusy(true); setErr('');
+    try { setInfo(await checkUpdate()); } catch (e) { setErr((e as Error).message); }
+    setBusy(false);
+  };
+  const newer = info && info.build > APP_BUILD && info.apkUrl;
+  return (
+    <Screen title="App update">
+      <Section>
+        <Row title="Installed build" sub={APP_BUILD ? `Build ${APP_BUILD}` : 'Development build (no build number)'} />
+        <Row title={busy ? 'Checking…' : 'Check for updates'} sub={info ? `Last check: ${new Date(info.checkedAt).toLocaleString()}` : 'Looks at the latest release on GitHub'} onClick={busy ? undefined : check} />
+      </Section>
+      {err && <p className="px-1 text-sm text-red-400">{err}</p>}
+      {info && !err && (newer ? (
+        <div className="rounded-2xl bg-surface p-4">
+          <div className="font-medium">New version available: build {info.build}</div>
+          {info.notes && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{info.notes}</p>}
+          <button className="btn btn-primary mt-3 w-full" onClick={() => openUpdate(info.apkUrl!)}>Download &amp; install</button>
+          <p className="mt-2 text-xs text-muted">The APK opens in your browser. After it downloads, tap it to install over the current app (your library and settings stay). If asked, allow “Install unknown apps” for the browser.</p>
+        </div>
+      ) : <p className="px-1 text-sm text-muted">You are on the latest build.</p>)}
+    </Screen>
   );
 }
