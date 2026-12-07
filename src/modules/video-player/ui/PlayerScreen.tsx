@@ -15,6 +15,8 @@ import { PlayerSheets, type SheetId } from './PlayerSheets';
 import { QuizPopup } from './EduPanel';
 import { AudioPlayerScreen } from '../screens/AudioPlayer';
 import { aiAvailable } from '../lib/ai';
+import { isNativePlatform } from '../lib/native';
+import { currentOrientation, lockOrientation as shellLock, setImmersive } from '../lib/shell';
 
 const caps = detectCaps();
 
@@ -52,10 +54,11 @@ function VideoControls() {
     document.addEventListener('fullscreenchange', f);
     return () => document.removeEventListener('fullscreenchange', f);
   }, []);
+  useEffect(() => { void setImmersive(true); return () => { void setImmersive(false); }; }, []);
   useEffect(() => {
     const o = cfg.playback.orientation;
-    if (o !== 'auto') void (async () => { try { await document.documentElement.requestFullscreen?.(); await screen.orientation.lock(o === 'landscape' ? 'landscape' : 'portrait'); } catch { /* not allowed here */ } })();
-    return () => { try { screen.orientation.unlock(); } catch { /* ignore */ } };
+    if (o !== 'auto') void shellLock(o === 'landscape' ? 'landscape' : 'portrait');
+    return () => { void shellLock('unlock'); };
   }, [cfg.playback.orientation]);
 
   const flash = (h: Hud) => { setHud(h); clearTimeout(hudT.current); hudT.current = window.setTimeout(() => setHud(null), 700); };
@@ -129,13 +132,13 @@ function VideoControls() {
   };
 
   /* ---------------- actions ---------------- */
-  const toggleFs = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { toast('Fullscreen not allowed here'); } };
+  const toggleFs = async () => {
+    if (isNativePlatform()) { const next = !fs; await setImmersive(next); setFs(next); return; }
+    try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { toast('Fullscreen not allowed here'); } };
   const lockOrientation = async () => {
-    try {
-      await document.documentElement.requestFullscreen?.();
-      const cur = screen.orientation.type.startsWith('landscape') ? 'portrait' : 'landscape';
-      await screen.orientation.lock(cur); toast(`Orientation locked: ${cur}`);
-    } catch { toast('Orientation lock is not supported by this browser/WebView. The native Android shell can provide it.'); }
+    const cur = (await currentOrientation()) === 'landscape' ? 'portrait' : 'landscape';
+    if (await shellLock(cur)) toast(`Orientation: ${cur}`);
+    else toast('Orientation lock is not supported by this browser/WebView.');
   };
   const pip = async () => {
     try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await player.video.requestPictureInPicture(); }
@@ -151,7 +154,7 @@ function VideoControls() {
   };
 
   const C = cfg.controls;
-  const dim = show ? 'opacity-100' : 'pointer-events-none opacity-0';
+  const dim = show ? 'opacity-100' : 'invisible opacity-0';
   const loopIcon = st.loop === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />;
   const ic = (on: boolean) => `rounded-full p-2.5 transition active:scale-90 ${on ? 'bg-primary' : 'bg-white/10'}`;
 
@@ -173,7 +176,7 @@ function VideoControls() {
           <Unlock className="mr-2 inline" size={16} />Tap to unlock
         </button>
       ) : (
-        <div className={`absolute inset-0 flex flex-col justify-between transition-opacity duration-200 ${dim}`} onPointerDown={bump}>
+        <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-[opacity,visibility] duration-200 ${dim}`} onPointerDown={bump}>
           {/* top */}
           <div className="safe-t pointer-events-auto flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent p-3 pb-8">
             <button aria-label="Back" onClick={back} className="rounded-full bg-white/10 p-2"><ArrowLeft size={20} /></button>
@@ -186,7 +189,7 @@ function VideoControls() {
           </div>
 
           {/* center */}
-          <div className="pointer-events-auto flex items-center justify-center gap-6">
+          <div className="pointer-events-none flex items-center justify-center gap-6 [&>button]:pointer-events-auto">
             <button aria-label="Previous" onClick={() => player.prev()} className="rounded-full bg-white/10 p-3"><SkipBack size={22} /></button>
             <button aria-label={`Rewind ${cfg.playback.seekStep}s`} onClick={() => player.seekBy(-cfg.playback.seekStep)} className="rounded-full bg-white/10 p-3"><Rewind size={22} /></button>
             <button aria-label={st.playing ? 'Pause' : 'Play'} onClick={() => player.toggle()} className="rounded-full bg-primary p-5 shadow-lg active:scale-90">{st.playing ? <Pause size={32} /> : <Play size={32} />}</button>
