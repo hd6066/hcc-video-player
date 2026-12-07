@@ -1,0 +1,135 @@
+import { useEffect, useState } from 'react';
+import { Empty, Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
+import { PinPad } from '../ui/PinPad';
+import { patchSettings, useSettings, type Role } from '../settings';
+import { clearPin, hasPin, lockAppNow, verifyPin } from '../lib/security';
+import { WEB_UNAVAILABLE } from '../lib/caps';
+import { db } from '../db';
+import { clearThumbCache } from '../lib/files';
+import { exportBackup, restoreBackup } from '../lib/backup';
+import { fmtSize } from '../lib/util';
+import { toast } from '../lib/toast';
+import { pickFilesInput } from '../lib/files';
+import { usedBytes } from '../lib/downloads';
+
+/** PIN gate for protected settings: only shown when a PIN exists. */
+function Protected({ title, children }: { title: string; children: React.ReactNode }) {
+  const [ok, setOk] = useState(!hasPin());
+  if (ok) return <>{children}</>;
+  return <Screen title={title}><PinPad mode="verify" title="Enter PIN to open protected settings" onDone={() => setOk(true)} /></Screen>;
+}
+
+export function SecuritySettings() {
+  const s = useSettings().security;
+  const [stage, setStage] = useState<'idle' | 'create' | 'change'>('idle');
+  const [old, setOld] = useState('');
+  return (
+    <Protected title="Security">
+      <Screen title="Security">
+        {stage === 'create' || stage === 'change' ? <PinPad mode="create" onDone={() => { setStage('idle'); toast('PIN saved'); }} /> : (
+          <>
+            <Section title="PIN">
+              <Row title={hasPin() ? 'Change PIN' : 'Create PIN'} sub="One PIN protects the private folder, app lock and these settings. Stored as a salted PBKDF2 hash." onClick={() => setStage('create')} />
+              {hasPin() && <Row title="Remove PIN" sub="Also disables app lock" onClick={async () => { const p = prompt('Enter current PIN to remove it'); if (p && (await verifyPin(p))) { clearPin(); toast('PIN removed'); } else if (p) toast('Wrong PIN'); }} />}
+              <ToggleRow title="App lock" sub="Ask for PIN on launch and after the app was in background" checked={s.appLock} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { appLock: v } })} />
+              <SelectRow title="Lock after background for" value={s.lockAfterMin} options={[0, 1, 5, 15].map((v) => ({ v, l: v ? `${v} min` : 'Immediately' }))} onChange={(v) => patchSettings({ security: { lockAfterMin: v } })} />
+              {hasPin() && <Row title="Lock now" onClick={lockAppNow} />}
+            </Section>
+            <Section title="Privacy">
+              <ToggleRow title="Private viewing mode" sub="Do not save history, resume positions or learning data for non-private items" checked={s.privateMode} onChange={(v) => patchSettings({ security: { privateMode: v } })} />
+              <Unavailable title="Biometric unlock" why={WEB_UNAVAILABLE.biometric} />
+            </Section>
+            <p className="px-1 text-xs text-muted">Stream credentials are encrypted with a non-extractable key kept in IndexedDB. Screenshot and screen-recording prevention is not available/guaranteed on all devices and is not claimed. Permissions: file access is limited to what you pick; nothing is scanned automatically.</p>
+          </>)}
+        <span className="hidden">{old}{void setOld}</span>
+      </Screen>
+    </Protected>
+  );
+}
+
+export function StorageScreen() {
+  const [est, setEst] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [mine, setMine] = useState(0);
+  const [counts, setCounts] = useState({ media: 0, thumbs: 0, history: 0, orphan: 0 });
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  const refresh = async () => {
+    setEst((await navigator.storage?.estimate?.()) ?? null);
+    setMine(await usedBytes());
+    const [media, history, thumbs, chunks, dls] = await Promise.all([db.media.count(), db.history.count(), db.media.filter((m) => !!m.thumb).count(), db.dlChunks.toArray(), db.downloads.toArray()]);
+    const live = new Set(dls.filter((d) => d.status !== 'done').map((d) => d.id));
+    setCounts({ media, thumbs, history, orphan: chunks.filter((c) => !live.has(c.dl)).length });
+    setPersisted((await navigator.storage?.persisted?.()) ?? null);
+  };
+  useEffect(() => { void refresh(); }, []);
+  return (
+    <Screen title="Storage">
+      <Section title="Usage">
+        <Row title="Browser storage used" right={<span className="text-sm text-muted">{est?.usage != null ? fmtSize(est.usage) : 'n/a'}{est?.quota ? ` / ${fmtSize(est.quota)}` : ''}</span>} />
+        <Row title="Media copies & downloads" right={<span className="text-sm text-muted">{fmtSize(mine)}</span>} />
+        <Row title="Library items" right={<span className="text-sm text-muted">{counts.media}</span>} />
+        <Row title="Persistent storage" sub="Stops the browser clearing data under pressure" right={persisted ? <span className="text-green-400">Granted</span> : <button className="chip" onClick={async () => { setPersisted(await navigator.storage.persist()); }}>Request</button>} />
+      </Section>
+      <Section title="Cleaner">
+        <Row title="Clear thumbnail cache" sub={`${counts.thumbs} thumbnails; they regenerate when files are re-added`} onClick={async () => { await db.media.toCollection().modify((m) => { delete m.thumb; }); clearThumbCache(); toast('Thumbnails cleared'); void refresh(); }} />
+        <Row title="Clear playback history" sub={`${counts.history} entries`} onClick={async () => { if (confirm('Clear history (resume positions are kept)?')) { await db.history.clear(); void refresh(); } }} />
+        <Row title="Clear resume positions" onClick={async () => { await db.positions.clear(); toast('Resume positions cleared'); }} />
+        <Row title="Remove orphan download chunks" sub={`${counts.orphan} chunks`} onClick={async () => { const dls = await db.downloads.toArray(); const live = new Set(dls.filter((d) => d.status !== 'done').map((d) => d.id!)); await db.dlChunks.filter((c) => !live.has(c.dl)).delete(); toast('Cleaned'); void refresh(); }} />
+        <Row title="Clear AI cache" onClick={async () => { await db.aiCache.clear(); toast('AI cache cleared'); }} />
+      </Section>
+    </Screen>
+  );
+}
+
+export function BackupScreen() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Screen title="Backup & restore">
+      <Section>
+        <Row title="Export full backup (JSON)" sub="Settings, library metadata, playlists, history, positions, bookmarks, notes, quizzes, subtitles. No media files, no PIN, no stream credentials." onClick={async () => { await exportBackup(false); toast('Backup downloaded'); }} />
+        <Row title="Export playlists only" onClick={async () => { await exportBackup(true); toast('Playlist backup downloaded'); }} />
+        <Row title="Restore from backup file" sub="Merges into current data" onClick={async () => {
+          const [f] = await pickFilesInput({ accept: '.json,application/json', multiple: false }); if (!f) return;
+          setBusy(true); try { toast(await restoreBackup(f), 6000); } catch (e) { toast((e as Error).message, 5000); } setBusy(false);
+        }} />
+      </Section>
+      {busy && <p className="text-xs text-muted">Restoring…</p>}
+      <Section title="Cloud"><Unavailable title="Cloud backup / sync" why={WEB_UNAVAILABLE.cloud} /></Section>
+    </Screen>
+  );
+}
+
+export function AISettings() {
+  const ai = useSettings().ai;
+  const set = (x: Partial<typeof ai>) => patchSettings({ ai: x });
+  return (
+    <Screen title="AI (optional)">
+      <Section>
+        <ToggleRow title="Enable AI tools" sub="Off by default. Nothing is sent anywhere while off." checked={ai.enabled} onChange={(v) => set({ enabled: v })} />
+        <div className="space-y-2 p-4"><label className="text-xs text-muted">Backend endpoint (Supabase Edge Function URL)</label>
+          <input className="input" placeholder="https://<project>.supabase.co/functions/v1/video-ai" value={ai.endpoint} onChange={(e) => set({ endpoint: e.target.value })} />
+          <label className="text-xs text-muted">Public anon key (not the AI provider key)</label>
+          <input className="input" value={ai.anonKey} onChange={(e) => set({ anonKey: e.target.value })} /></div>
+        <SelectRow title="Answer language" value={ai.lang} options={[{ v: 'en', l: 'English' }, { v: 'hi', l: 'हिन्दी' }]} onChange={(v) => set({ lang: v })} />
+        <SliderRow title="Daily request limit (0 = unlimited)" value={ai.dailyLimit} min={0} max={200} step={5} onChange={(v) => set({ dailyLimit: v })} />
+      </Section>
+      <p className="px-1 text-xs text-muted">The AI provider key lives only in the backend function's secrets (see supabase/functions/video-ai). The function is provided but not deployed or tested in this build. Used today: {ai.usedCount}.</p>
+    </Screen>
+  );
+}
+
+export function AdminScreen() {
+  const a = useSettings().admin;
+  const F: Record<keyof typeof a.features, string> = { ai: 'AI features', edu: 'Educational mode', downloads: 'Downloads', streaming: 'Network streaming', privateFolder: 'Private folder', compare: 'Video comparison' };
+  return (
+    <Protected title="Admin controls">
+      <Screen title="Admin controls">
+        <Section title="Role (standalone preview)">
+          <SelectRow<Role> title="Active role" value={a.role} options={[{ v: 'student', l: 'Student' }, { v: 'teacher', l: 'Teacher' }, { v: 'admin', l: 'Admin' }]} onChange={(v) => patchSettings({ admin: { role: v } })} />
+        </Section>
+        <Section title="Features">{(Object.keys(F) as (keyof typeof a.features)[]).map((k) => <ToggleRow key={k} title={F[k]} checked={a.features[k]} onChange={(v) => patchSettings({ admin: { features: { [k]: v } } })} />)}</Section>
+        <Section title="Limits"><SliderRow title="Offline storage limit (0 = none)" value={a.storageLimitMB} min={0} max={10000} step={250} onChange={(v) => patchSettings({ admin: { storageLimitMB: v } })} fmt={(v) => (v ? `${v} MB` : 'None')} /></Section>
+        <Empty text="In the Hariom App these controls should be driven by real HCC accounts via setHccBridge(). Here they are local and can be changed by anyone who can open Settings (PIN-gated if a PIN is set)." />
+      </Screen>
+    </Protected>
+  );
+}

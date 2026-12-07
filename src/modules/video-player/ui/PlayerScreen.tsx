@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
+  Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, SkipBack, SkipForward, Sparkles,
+  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan,
+} from 'lucide-react';
+import { player, useClock, usePlayer } from '../engine/player';
+import { useSettings } from '../settings';
+import { detectCaps } from '../lib/caps';
+import { clamp, download, fmtTime } from '../lib/util';
+import { toast } from '../lib/toast';
+import { back } from '../lib/router';
+import { Seekbar } from './Seekbar';
+import { PlayerSheets, type SheetId } from './PlayerSheets';
+import { QuizPopup } from './EduPanel';
+import { AudioPlayerScreen } from '../screens/AudioPlayer';
+import { aiAvailable } from '../lib/ai';
+
+const caps = detectCaps();
+
+export function PlayerScreen() {
+  const st = usePlayer();
+  if (!st.item) return null;
+  if (st.item.kind === 'audio' || st.audioOnly) return <AudioPlayerScreen />;
+  return <VideoControls />;
+}
+
+type Hud = { text: string; icon?: 'sun' | 'vol' | 'seek' } | null;
+
+function VideoControls() {
+  const st = usePlayer();
+  const cfg = useSettings();
+  const { time, duration } = useClock();
+  const [show, setShow] = useState(true);
+  const [sheet, setSheet] = useState<SheetId>(null);
+  const [hud, setHud] = useState<Hud>(null);
+  const [fs, setFs] = useState(!!document.fullscreenElement);
+  const [ripple, setRipple] = useState<'l' | 'r' | null>(null);
+  const hideT = useRef<number>();
+  const hudT = useRef<number>();
+  const scrub = useRef(false);
+
+  const bump = useCallback(() => {
+    setShow(true);
+    clearTimeout(hideT.current);
+    hideT.current = window.setTimeout(() => { if (player.getState().playing && !scrub.current) setShow(false); }, cfg.playback.controlsTimeout);
+  }, [cfg.playback.controlsTimeout]);
+
+  useEffect(() => { bump(); return () => clearTimeout(hideT.current); }, [bump, st.playing, sheet]);
+  useEffect(() => {
+    const f = () => setFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', f);
+    return () => document.removeEventListener('fullscreenchange', f);
+  }, []);
+  useEffect(() => {
+    const o = cfg.playback.orientation;
+    if (o !== 'auto') void (async () => { try { await document.documentElement.requestFullscreen?.(); await screen.orientation.lock(o === 'landscape' ? 'landscape' : 'portrait'); } catch { /* not allowed here */ } })();
+    return () => { try { screen.orientation.unlock(); } catch { /* ignore */ } };
+  }, [cfg.playback.orientation]);
+
+  const flash = (h: Hud) => { setHud(h); clearTimeout(hudT.current); hudT.current = window.setTimeout(() => setHud(null), 700); };
+
+  /* ---------------- gestures ---------------- */
+  const g = cfg.gestures;
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const gs = useRef<{ x: number; y: number; zone: 'l' | 'c' | 'r'; axis: 'v' | 'h' | null; b0: number; v0: number; moved: boolean; seekTo: number; pd: number; z0: number } | null>(null);
+  const lastTap = useRef<{ t: number; zone: string } | null>(null);
+  const tapT = useRef<number>();
+
+  const doAction = (a: string, delta: number, rect: DOMRect) => {
+    const s = g.sensitivity;
+    if (a === 'brightness') { player.setBrightness(gs.current!.b0 - (delta / rect.height) * 1.4 * s); flash({ text: `${Math.round(player.getState().brightness * 100)}%`, icon: 'sun' }); }
+    else if (a === 'volume') { player.setVolume(gs.current!.v0 - (delta / rect.height) * 1.4 * s); flash({ text: `${Math.round(player.video.volume * 100)}%`, icon: 'vol' }); }
+  };
+
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (st.locked) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rx = (e.clientX - rect.left) / rect.width;
+    const pd = ptrs.current.size === 2 ? dist(ptrs.current) : 0;
+    gs.current = { x: e.clientX, y: e.clientY, zone: rx < 0.33 ? 'l' : rx > 0.67 ? 'r' : 'c', axis: null, b0: st.brightness, v0: player.video.volume, moved: false, seekTo: player.video.currentTime, pd, z0: st.zoom };
+  };
+  const move = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = gs.current; if (!s || st.locked) return;
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.current.size === 2 && g.pinchZoom) {
+      const d = dist(ptrs.current);
+      if (!s.pd) s.pd = d;
+      if (player.getState().aspect !== 'zoom') player.setAspect('zoom');
+      player.setZoom(s.z0 * (d / s.pd)); s.moved = true; flash({ text: `${player.getState().zoom.toFixed(2)}x zoom` });
+      return;
+    }
+    if (!g.enabled) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!s.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 14) { s.axis = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h'; s.moved = true; }
+    if (s.axis === 'v') {
+      const a = s.zone === 'l' ? g.leftVertical : s.zone === 'r' ? g.rightVertical : 'none';
+      doAction(a, dy, rect);
+    } else if (s.axis === 'h' && g.horizontal === 'seek' && !st.live) {
+      const target = clamp(player.video.currentTime + (dx / rect.width) * 90 * g.sensitivity, 0, duration || 1e9);
+      s.seekTo = target;
+      flash({ text: `${fmtTime(target)} (${dx >= 0 ? '+' : '−'}${Math.abs(Math.round(target - player.video.currentTime))}s)`, icon: 'seek' });
+    }
+  };
+  const up = (e: React.PointerEvent<HTMLDivElement>) => {
+    ptrs.current.delete(e.pointerId);
+    const s = gs.current; if (!s) return;
+    if (ptrs.current.size > 0) return;
+    gs.current = null;
+    if (s.moved) { if (s.axis === 'h' && g.horizontal === 'seek') player.seek(s.seekTo); return; }
+    if (st.locked) return;
+    const now = Date.now();
+    const lt = lastTap.current;
+    if (lt && now - lt.t < 300 && lt.zone === s.zone) {
+      clearTimeout(tapT.current); lastTap.current = null;
+      if (s.zone === 'c') { if (g.doubleTapCenter === 'playpause') player.toggle(); }
+      else if (g.doubleTapSide === 'seek') {
+        const step = cfg.playback.seekStep * (s.zone === 'l' ? -1 : 1);
+        player.seekBy(step); setRipple(s.zone); setTimeout(() => setRipple(null), 500);
+        flash({ text: `${step > 0 ? '+' : '−'}${Math.abs(step)}s`, icon: 'seek' });
+      }
+      return;
+    }
+    lastTap.current = { t: now, zone: s.zone };
+    tapT.current = window.setTimeout(() => { lastTap.current = null; setShow((v) => !v); }, 300);
+  };
+
+  /* ---------------- actions ---------------- */
+  const toggleFs = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { toast('Fullscreen not allowed here'); } };
+  const lockOrientation = async () => {
+    try {
+      await document.documentElement.requestFullscreen?.();
+      const cur = screen.orientation.type.startsWith('landscape') ? 'portrait' : 'landscape';
+      await screen.orientation.lock(cur); toast(`Orientation locked: ${cur}`);
+    } catch { toast('Orientation lock is not supported by this browser/WebView. The native Android shell can provide it.'); }
+  };
+  const pip = async () => {
+    try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await player.video.requestPictureInPicture(); }
+    catch { toast('Picture-in-Picture is not available for this video here'); }
+  };
+  const cast = async () => {
+    try { await (player.video as unknown as { remote: { prompt(): Promise<void> } }).remote.prompt(); }
+    catch (e) { toast((e as Error).name === 'NotFoundError' ? 'No cast devices found' : 'Casting is not available in this browser/WebView'); }
+  };
+  const capture = async () => {
+    const b = await player.capture();
+    if (b) { download(b, `frame-${fmtTime(time).replace(':', '-')}.png`); toast('Frame saved'); } else toast('Cannot capture this frame (protected or cross-origin source)');
+  };
+
+  const C = cfg.controls;
+  const dim = show ? 'opacity-100' : 'pointer-events-none opacity-0';
+  const loopIcon = st.loop === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />;
+  const ic = (on: boolean) => `rounded-full p-2.5 transition active:scale-90 ${on ? 'bg-primary' : 'bg-white/10'}`;
+
+  if (st.error) return <ErrorView />;
+
+  return (
+    <div className="fixed inset-0 z-50 select-none text-white">
+      <div className="absolute inset-0 touch-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
+      {ripple && <div className={`pointer-events-none absolute top-1/2 h-40 w-40 -translate-y-1/2 animate-pulseRing rounded-full bg-white/20 ${ripple === 'l' ? 'left-6' : 'right-6'}`} />}
+      {hud && (
+        <div className="pointer-events-none absolute left-1/2 top-16 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm">
+          {hud.icon === 'sun' ? <Sun size={16} /> : hud.icon === 'vol' ? <Volume2 size={16} /> : null}{hud.text}
+        </div>
+      )}
+      {st.buffering && <div className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-white/20 border-t-secondary" />}
+
+      {st.locked ? (
+        <button aria-label="Unlock screen" onClick={() => player.setLocked(false)} className={`safe-b absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-5 py-3 text-sm transition ${dim}`} onPointerDown={bump}>
+          <Unlock className="mr-2 inline" size={16} />Tap to unlock
+        </button>
+      ) : (
+        <div className={`absolute inset-0 flex flex-col justify-between transition-opacity duration-200 ${dim}`} onPointerDown={bump}>
+          {/* top */}
+          <div className="safe-t pointer-events-auto flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent p-3 pb-8">
+            <button aria-label="Back" onClick={back} className="rounded-full bg-white/10 p-2"><ArrowLeft size={20} /></button>
+            <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{st.item?.name}</div>
+              <div className="text-[11px] text-white/60">{st.srcType === 'hls' ? 'HLS stream' : st.srcType === 'dash' ? 'DASH stream' : st.item?.height ? `${st.item.width}×${st.item.height}` : ''}</div></div>
+            {st.levels.length > 0 && <button className="chip" onClick={() => setSheet('quality')}><Layers size={14} />{st.level < 0 ? 'Auto' : st.levels[st.level]?.label}</button>}
+            {C.cast && caps.remotePlayback && <button aria-label="Cast" onClick={cast} className={ic(false)}><Cast size={18} /></button>}
+            {C.pip && caps.pip && <button aria-label="Picture in picture" onClick={pip} className={ic(false)}><PictureInPicture2 size={18} /></button>}
+            <button aria-label="More" onClick={() => setSheet('more')} className={ic(false)}><MoreVertical size={18} /></button>
+          </div>
+
+          {/* center */}
+          <div className="pointer-events-auto flex items-center justify-center gap-6">
+            <button aria-label="Previous" onClick={() => player.prev()} className="rounded-full bg-white/10 p-3"><SkipBack size={22} /></button>
+            <button aria-label={`Rewind ${cfg.playback.seekStep}s`} onClick={() => player.seekBy(-cfg.playback.seekStep)} className="rounded-full bg-white/10 p-3"><Rewind size={22} /></button>
+            <button aria-label={st.playing ? 'Pause' : 'Play'} onClick={() => player.toggle()} className="rounded-full bg-primary p-5 shadow-lg active:scale-90">{st.playing ? <Pause size={32} /> : <Play size={32} />}</button>
+            <button aria-label={`Forward ${cfg.playback.seekStep}s`} onClick={() => player.seekBy(cfg.playback.seekStep)} className="rounded-full bg-white/10 p-3"><FastForward size={22} /></button>
+            <button aria-label="Next" onClick={() => player.next()} className="rounded-full bg-white/10 p-3"><SkipForward size={22} /></button>
+          </div>
+
+          {/* bottom */}
+          <div className="safe-b pointer-events-auto bg-gradient-to-t from-black/85 to-transparent px-3 pb-3 pt-10">
+            {st.introS != null && st.introE != null && time >= st.introS && time < st.introE - 1 && (
+              <button onClick={() => player.seek(st.introE!)} className="mb-2 ml-auto block rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black">Skip Intro</button>
+            )}
+            <div className="flex items-center gap-3 text-xs"><span className="w-12 tabular-nums">{fmtTime(time)}</span>
+              <Seekbar onScrub={(s) => { scrub.current = s; }} /><span className="w-12 text-right tabular-nums">{st.live ? 'LIVE' : fmtTime(duration)}</span></div>
+            <div className="mt-1 flex items-center gap-2 overflow-x-auto pb-1">
+              <button aria-label="Lock screen" onClick={() => { player.setLocked(true); setShow(false); }} className={ic(false)}><Lock size={18} /></button>
+              {C.speed && <button onClick={() => setSheet('speed')} className="chip shrink-0"><Gauge size={14} />{st.speed}x</button>}
+              {C.ab && <button onClick={() => player.setAB()} className={`chip shrink-0 ${st.abA != null ? 'chip-on' : ''}`}>{st.abA == null ? 'A-B' : st.abB == null ? 'A→?' : 'A↔B'}</button>}
+              <button aria-label="Loop mode" onClick={() => { player.cycleLoop(); toast(`Loop: ${nextLoop(st.loop)}`); }} className={ic(st.loop !== 'off')}>{loopIcon}</button>
+              <button aria-label="Audio" onClick={() => setSheet('audio')} className={ic(false)}><Headphones size={18} /></button>
+              <button aria-label="Subtitles" onClick={() => setSheet('subs')} className={ic(!!st.subId)}><Subtitles size={18} /></button>
+              {C.aspect && <button aria-label="Aspect ratio" onClick={() => setSheet('aspect')} className={ic(false)}><Scan size={18} /></button>}
+              {C.rotate && <button aria-label="Rotate video" onClick={() => player.rotate()} className={ic(st.rotation !== 0)}><RotateCw size={18} /></button>}
+              {C.frameStep && <>
+                <button aria-label="Previous frame" onClick={() => player.stepFrame(-1)} className={ic(false)}><ChevronLeft size={18} /></button>
+                <button aria-label="Next frame" onClick={() => player.stepFrame(1)} className={ic(false)}><ChevronRight size={18} /></button></>}
+              {C.sleep && <button aria-label="Sleep timer" onClick={() => setSheet('sleep')} className={ic(!!st.sleepAt || st.sleepEnd)}><Timer size={18} /></button>}
+              {C.capture && <button aria-label="Capture frame" onClick={capture} className={ic(false)}><Camera size={18} /></button>}
+              <button aria-label="Queue" onClick={() => setSheet('queue')} className={ic(false)}><ListVideo size={18} /></button>
+              {cfg.edu.enabled && cfg.admin.features.edu && <button aria-label="Educational tools" onClick={() => setSheet('edu')} className={ic(false)}><GraduationCap size={18} /></button>}
+              {aiAvailable() && <button aria-label="AI tools" onClick={() => setSheet('ai')} className={ic(false)}><Sparkles size={18} /></button>}
+              <button aria-label="Orientation lock" onClick={lockOrientation} className={ic(false)}><ScreenShare size={18} /></button>
+              <button aria-label="Fullscreen" onClick={toggleFs} className={ic(fs)}>{fs ? <Minimize size={18} /> : <Maximize size={18} />}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <QuizPopup />
+      <PlayerSheets sheet={sheet} setSheet={setSheet} />
+    </div>
+  );
+}
+
+const nextLoop = (l: string) => (l === 'off' ? 'repeat one' : l === 'one' ? 'repeat playlist' : 'off');
+const dist = (m: Map<number, { x: number; y: number }>) => { const [a, b] = [...m.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+
+function ErrorView() {
+  const st = usePlayer();
+  const e = st.error!;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/90 p-8 text-center">
+      <ErrorIcon />
+      <h2 className="text-lg font-semibold">{e.title}</h2>
+      <p className="max-w-sm text-sm text-muted">{e.detail}</p>
+      <div className="flex gap-2">
+        {e.relink && st.item && <button className="btn btn-primary" onClick={async () => { const { relinkFile } = await import('../lib/files'); if (await relinkFile(st.item!)) player.retry(); }}>Locate file</button>}
+        {e.retry && <button className="btn btn-primary" onClick={() => player.retry()}>Retry</button>}
+        <button className="btn btn-ghost" onClick={back}>Back</button>
+      </div>
+    </div>
+  );
+}
+const ErrorIcon = () => <div className="rounded-full bg-red-500/20 p-4 text-red-400"><Languages className="hidden" /><Settings2 size={28} /></div>;

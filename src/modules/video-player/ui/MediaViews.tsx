@@ -1,0 +1,91 @@
+import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Check, Film, Heart, Music, Play } from 'lucide-react';
+import { db } from '../db';
+import { thumbUrl } from '../lib/files';
+import { fmtSize, fmtTime } from '../lib/util';
+import type { MediaItem } from '../types';
+import { player } from '../engine/player';
+import { nav } from '../lib/router';
+
+export function openMedia(m: MediaItem, queue: string[]) {
+  void player.open(m.key, { queue, mode: 'full' });
+  nav('/play');
+}
+
+export function Thumb({ m, className = '' }: { m: MediaItem; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    const el = ref.current; if (!el || !m.thumb) return;
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { setSrc(thumbUrl(m.key, m.thumb)); io.disconnect(); } }, { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [m.key, m.thumb]);
+  return (
+    <div ref={ref} className={`relative overflow-hidden bg-surface2 ${className}`}>
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" draggable={false} />
+        : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} />}</div>}
+      {m.duration > 0 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px]">{fmtTime(m.duration)}</span>}
+      {m.unsupported ? <span className="absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[9px] font-semibold text-black">Web can't decode</span> : null}
+    </div>
+  );
+}
+
+export function usePositions() {
+  return useLiveQuery(async () => {
+    const rows = await db.positions.toArray();
+    return new Map(rows.map((r) => [r.key, r]));
+  }, [], new Map());
+}
+
+export interface BrowserProps {
+  items: MediaItem[]; view: 'grid' | 'list'; selecting: boolean; selected: Set<string>;
+  onToggle: (k: string) => void; onLongPress: (k: string) => void; queue: string[];
+}
+
+export function MediaBrowser({ items, view, selecting, selected, onToggle, onLongPress, queue }: BrowserProps) {
+  const pos = usePositions();
+  const timer = useRef<number>();
+  const handlers = (m: MediaItem) => ({
+    onClick: () => (selecting ? onToggle(m.key) : openMedia(m, queue)),
+    onPointerDown: () => { timer.current = window.setTimeout(() => onLongPress(m.key), 450); },
+    onPointerUp: () => clearTimeout(timer.current),
+    onPointerLeave: () => clearTimeout(timer.current),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  });
+  const prog = (m: MediaItem) => { const p = pos.get(m.key); return p && !p.completed && m.duration ? p.position / m.duration : 0; };
+  const sel = (m: MediaItem) => selected.has(m.key);
+
+  if (view === 'grid') {
+    return (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+        {items.map((m) => (
+          <button key={m.key} {...handlers(m)} className={`relative overflow-hidden rounded-2xl bg-surface text-left transition active:scale-[.98] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+            <Thumb m={m} className="aspect-video" />
+            {prog(m) > 0 && <div className="absolute inset-x-0 bottom-[52px] h-1 bg-black/50"><div className="h-full bg-secondary" style={{ width: `${prog(m) * 100}%` }} /></div>}
+            {selecting && <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary' : 'bg-black/60'}`}>{sel(m) && <Check size={14} />}</span>}
+            {m.favorite ? <Heart size={14} className="absolute right-2 top-2 fill-secondary text-secondary" /> : null}
+            <div className="p-2.5"><div className="truncate text-xs font-medium">{m.name}</div><div className="mt-0.5 text-[10px] text-muted">{fmtSize(m.size)}{m.height ? ` · ${m.height}p` : ''}</div></div>
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((m) => (
+        <button key={m.key} {...handlers(m)} className={`flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2 ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+          <Thumb m={m} className="h-16 w-28 shrink-0 rounded-xl" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">{m.name}</div>
+            <div className="mt-0.5 truncate text-xs text-muted">{m.folder} · {fmtSize(m.size)}{m.height ? ` · ${m.width}×${m.height}` : ''}</div>
+            {prog(m) > 0 && <div className="mt-1.5 h-1 rounded bg-surface2"><div className="h-full rounded bg-secondary" style={{ width: `${prog(m) * 100}%` }} /></div>}
+          </div>
+          {selecting ? <span className={`mr-1 flex h-6 w-6 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary' : 'bg-surface2'}`}>{sel(m) && <Check size={14} />}</span>
+            : m.favorite ? <Heart size={14} className="fill-secondary text-secondary" /> : <Play size={16} className="text-muted" />}
+        </button>
+      ))}
+    </div>
+  );
+}
