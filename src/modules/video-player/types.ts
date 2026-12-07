@@ -18,7 +18,7 @@ export interface MediaItem {
   favorite: 0 | 1;
   hidden: 0 | 1;
   private: 0 | 1;
-  source: 'local' | 'url' | 'download';
+  source: 'local' | 'url' | 'download' | 'mediastore';
   url?: string;
   authEnc?: string; // encrypted JSON of request headers for protected streams
   stored: 0 | 1; // 1 = bytes copied into app storage (db.blobs)

@@ -4,6 +4,7 @@ import { initAppLock } from './lib/security';
 import { initBattery } from './lib/battery';
 import { configureRouter } from './lib/router';
 import { recoverDownloads } from './lib/downloads';
+import { autoScan } from './lib/mediastore';
 import { VideoPlayerApp } from './VideoPlayerApp';
 
 export { setHccBridge } from './integration/hccBridge';
@@ -17,7 +18,7 @@ export function HccVideoPlayerModule({ routerBase = '' }: { routerBase?: string 
   const [ready, setReady] = useState(false);
   useEffect(() => {
     configureRouter({ base: routerBase });
-    void loadSettings().then(() => { initAppLock(); initBattery(); void recoverDownloads(); setReady(true); });
+    void loadSettings().then(() => { initAppLock(); initBattery(); void recoverDownloads(); void autoScan(); setReady(true); });
   }, [routerBase]);
   if (!ready) return <div className="h-full bg-black" />;
   return <VideoPlayerApp />;

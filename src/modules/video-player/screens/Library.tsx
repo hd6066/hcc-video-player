@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet } from '../ui/ui';
 import { MediaBrowser } from '../ui/MediaViews';
@@ -11,6 +11,21 @@ import { hasPin, useSecurity } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
+import { mediaStoreAvailable, scanDevice } from '../lib/mediastore';
+
+export function useDeviceScan() {
+  const [available, setAvailable] = useState(false);
+  const [busy, setBusy] = useState('');
+  useEffect(() => { void mediaStoreAvailable().then(setAvailable); }, []);
+  const scan = async () => {
+    setBusy('Scanning…');
+    const r = await scanDevice({ interactive: true, onStatus: setBusy });
+    setBusy('');
+    if (!r) toast('Device scan needs the media permission. Allow it in the Android dialog or in App settings → Permissions.', 6000);
+    else toast(`Device library: ${r.total} files (${r.added} new${r.removed ? `, ${r.removed} removed` : ''})`, 4500);
+  };
+  return { available, busy, scan };
+}
 
 export type ListMode = 'all' | 'recent' | 'continue' | 'favorites';
 
@@ -39,6 +54,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const [rename, setRename] = useState<MediaItem | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const { prog, addFiles, addFolder } = useAddMedia();
+  const dev = useDeviceScan();
   const sec = useSecurity();
   const selecting = sel.size > 0;
 
@@ -94,6 +110,8 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     <Screen title={folder ?? title} actions={actions} noBack={!folder && mode === 'all' && !!kind}>
       {showSearch && <input autoFocus className="input mb-3" placeholder="Search by name…" value={search} onChange={(e) => setSearch(e.target.value)} />}
       {prog && <div className="mb-3 rounded-xl bg-surface p-3 text-xs">Importing {prog.done}/{prog.total} · {prog.current}</div>}
+      {mode === 'all' && !selecting && dev.available && (
+        <button className="btn btn-primary mb-2 w-full" disabled={!!dev.busy} onClick={dev.scan}><ScanSearch size={16} />{dev.busy || 'Scan device (all videos & music)'}</button>)}
       {mode === 'all' && !selecting && (
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={addFiles}><FilePlus2 size={16} />Add files</button>

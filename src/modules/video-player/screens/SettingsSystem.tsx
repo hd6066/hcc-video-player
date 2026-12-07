@@ -10,6 +10,7 @@ import { exportBackup, restoreBackup } from '../lib/backup';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { pickFilesInput } from '../lib/files';
+import { mediaStoreAvailable } from '../lib/mediastore';
 import { APP_BUILD, cachedUpdate, checkUpdate, openUpdate, type UpdateInfo } from '../lib/update';
 import { usedBytes } from '../lib/downloads';
 
@@ -53,6 +54,9 @@ export function StorageScreen() {
   const [mine, setMine] = useState(0);
   const [counts, setCounts] = useState({ media: 0, thumbs: 0, history: 0, orphan: 0 });
   const [persisted, setPersisted] = useState<boolean | null>(null);
+  const cfg = useSettings();
+  const [mediaStoreOn, setMediaStoreOn] = useState(false);
+  useEffect(() => { void mediaStoreAvailable().then(setMediaStoreOn); }, []);
   const refresh = async () => {
     setEst((await navigator.storage?.estimate?.()) ?? null);
     setMine(await usedBytes());
@@ -70,6 +74,7 @@ export function StorageScreen() {
         <Row title="Library items" right={<span className="text-sm text-muted">{counts.media}</span>} />
         <Row title="Persistent storage" sub="Stops the browser clearing data under pressure" right={persisted ? <span className="text-green-400">Granted</span> : <button className="chip" onClick={async () => { setPersisted(await navigator.storage.persist()); }}>Request</button>} />
       </Section>
+      {mediaStoreOn && <Section title="Device library"><ToggleRow title="Auto-scan device media on launch" sub="Adds new videos and music from your phone (needs media permission)" checked={cfg.library.autoScan} onChange={(v) => patchSettings({ library: { autoScan: v } })} /></Section>}
       <Section title="Cleaner">
         <Row title="Clear thumbnail cache" sub={`${counts.thumbs} thumbnails; they regenerate when files are re-added`} onClick={async () => { await db.media.toCollection().modify((m) => { delete m.thumb; }); clearThumbCache(); toast('Thumbnails cleared'); void refresh(); }} />
         <Row title="Clear playback history" sub={`${counts.history} entries`} onClick={async () => { if (confirm('Clear history (resume positions are kept)?')) { await db.history.clear(); void refresh(); } }} />
