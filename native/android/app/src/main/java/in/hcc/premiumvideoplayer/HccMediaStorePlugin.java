@@ -1,0 +1,204 @@
+package in.hcc.premiumvideoplayer;
+
+import android.Manifest;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.util.Size;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
+import org.json.JSONException;
+
+/** Lists the device's videos and music from MediaStore (only after the user grants the media permission). */
+@CapacitorPlugin(
+    name = "HccMediaStore",
+    permissions = {
+        @Permission(alias = "video", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
+        @Permission(alias = "audio", strings = { Manifest.permission.READ_MEDIA_AUDIO }),
+        @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+    }
+)
+public class HccMediaStorePlugin extends Plugin {
+
+    private String[] aliases() {
+        return Build.VERSION.SDK_INT >= 33 ? new String[] { "video", "audio" } : new String[] { "storage" };
+    }
+
+    private boolean granted() {
+        for (String a : aliases()) {
+            if (getPermissionState(a) != PermissionState.GRANTED) return false;
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void ping(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("ok", true);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void permissionState(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("granted", granted());
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void requestAccess(PluginCall call) {
+        if (granted()) {
+            permissionState(call);
+            return;
+        }
+        requestPermissionForAliases(aliases(), call, "accessCallback");
+    }
+
+    @PermissionCallback
+    private void accessCallback(PluginCall call) {
+        permissionState(call);
+    }
+
+    @PluginMethod
+    public void scan(PluginCall call) {
+        if (!granted()) {
+            call.reject("Media permission not granted");
+            return;
+        }
+        try {
+            JSArray items = new JSArray();
+            ContentResolver cr = getContext().getContentResolver();
+            queryVideo(cr, items);
+            queryAudio(cr, items);
+            JSObject r = new JSObject();
+            r.put("items", items);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Scan failed: " + e.getMessage());
+        }
+    }
+
+    private static String folderOf(Cursor c, int relIdx, int dataIdx) {
+        String f = "";
+        if (relIdx >= 0 && !c.isNull(relIdx)) {
+            f = c.getString(relIdx);
+        } else if (dataIdx >= 0 && !c.isNull(dataIdx)) {
+            String d = c.getString(dataIdx);
+            int i = d.lastIndexOf('/');
+            f = i > 0 ? d.substring(0, i) : d;
+            int s = f.indexOf("/0/");
+            if (s >= 0) f = f.substring(s + 3);
+        }
+        while (f.endsWith("/")) f = f.substring(0, f.length() - 1);
+        return f;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void queryVideo(ContentResolver cr, JSArray out) throws JSONException {
+        String rel = Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA;
+        String[] proj = {
+            MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DURATION, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.MIME_TYPE, rel
+        };
+        try (Cursor c = cr.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                JSObject o = new JSObject();
+                o.put("id", c.getLong(0));
+                o.put("kind", "video");
+                o.put("name", c.getString(1));
+                o.put("size", c.getLong(2));
+                o.put("duration", c.getLong(3));
+                o.put("width", c.getInt(4));
+                o.put("height", c.getInt(5));
+                o.put("modified", c.getLong(6) * 1000L);
+                o.put("added", c.getLong(7) * 1000L);
+                o.put("mime", c.isNull(8) ? "video/mp4" : c.getString(8));
+                o.put("folder", folderOf(c, 9, 9));
+                out.put(o);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void queryAudio(ContentResolver cr, JSArray out) throws JSONException {
+        String rel = Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA;
+        String[] proj = {
+            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.MIME_TYPE, rel
+        };
+        String sel = MediaStore.Audio.Media.IS_RINGTONE + "=0 AND " + MediaStore.Audio.Media.IS_NOTIFICATION + "=0 AND "
+            + MediaStore.Audio.Media.IS_ALARM + "=0";
+        try (Cursor c = cr.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, sel, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                JSObject o = new JSObject();
+                o.put("id", c.getLong(0));
+                o.put("kind", "audio");
+                o.put("name", c.getString(1));
+                o.put("size", c.getLong(2));
+                o.put("duration", c.getLong(3));
+                o.put("width", 0);
+                o.put("height", 0);
+                o.put("modified", c.getLong(4) * 1000L);
+                o.put("added", c.getLong(5) * 1000L);
+                o.put("mime", c.isNull(6) ? "audio/mpeg" : c.getString(6));
+                o.put("folder", folderOf(c, 7, 7));
+                out.put(o);
+            }
+        }
+    }
+
+    @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void thumb(PluginCall call) {
+        if (!granted()) {
+            call.reject("Media permission not granted");
+            return;
+        }
+        Long id = call.getLong("id");
+        int size = call.getInt("size", 320);
+        if (id == null) {
+            call.reject("id required");
+            return;
+        }
+        try {
+            ContentResolver cr = getContext().getContentResolver();
+            Bitmap bmp;
+            if (Build.VERSION.SDK_INT >= 29) {
+                Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+                bmp = cr.loadThumbnail(uri, new Size(size, size * 9 / 16), null);
+            } else {
+                bmp = MediaStore.Video.Thumbnails.getThumbnail(cr, id, MediaStore.Video.Thumbnails.MINI_KIND, null);
+            }
+            JSObject r = new JSObject();
+            if (bmp == null) {
+                r.put("data", "");
+            } else {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, 72, bos);
+                r.put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+            }
+            call.resolve(r);
+        } catch (Exception e) {
+            JSObject r = new JSObject();
+            r.put("data", "");
+            call.resolve(r);
+        }
+    }
+}

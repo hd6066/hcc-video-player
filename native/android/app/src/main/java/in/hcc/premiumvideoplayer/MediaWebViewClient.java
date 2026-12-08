@@ -1,0 +1,144 @@
+package in.hcc.premiumvideoplayer;
+
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import com.getcapacitor.Bridge;
+import com.getcapacitor.BridgeWebViewClient;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Serves /_hcc_media_/{video|audio}/{id} from MediaStore with real HTTP Range support, so the HTML5 player can seek
+ * in large local files. Only numeric MediaStore ids are accepted and the app's own media permission still applies.
+ */
+public class MediaWebViewClient extends BridgeWebViewClient {
+    private static final String PREFIX = "/_hcc_media_/";
+    private final Bridge bridge;
+
+    public MediaWebViewClient(Bridge bridge) {
+        super(bridge);
+        this.bridge = bridge;
+    }
+
+    @Override
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        String path = request.getUrl().getPath();
+        if (path != null && path.startsWith(PREFIX)) {
+            WebResourceResponse r = serve(request, path.substring(PREFIX.length()));
+            if (r != null) return r;
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
+        return super.shouldInterceptRequest(view, request);
+    }
+
+    private WebResourceResponse serve(WebResourceRequest request, String rest) {
+        try {
+            String[] p = rest.split("/");
+            if (p.length != 2 || !p[1].matches("[0-9]{1,18}")) return null;
+            Uri base;
+            if (p[0].equals("video")) base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            else if (p[0].equals("audio")) base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+            else return null;
+            Uri uri = ContentUris.withAppendedId(base, Long.parseLong(p[1]));
+            ContentResolver cr = bridge.getContext().getContentResolver();
+            ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r");
+            if (pfd == null) return null;
+            long total = pfd.getStatSize();
+            String mime = cr.getType(uri);
+            if (mime == null) mime = p[0].equals("video") ? "video/mp4" : "audio/mpeg";
+
+            long start = 0;
+            long end = total - 1;
+            boolean partial = false;
+            String range = request.getRequestHeaders().get("Range");
+            if (range != null && range.startsWith("bytes=")) {
+                String[] r = range.substring(6).split(",")[0].trim().split("-", -1);
+                try {
+                    if (r[0].isEmpty()) {
+                        long n = Long.parseLong(r[1]);
+                        start = Math.max(0, total - n);
+                    } else {
+                        start = Long.parseLong(r[0]);
+                        if (r.length > 1 && !r[1].isEmpty()) end = Math.min(Long.parseLong(r[1]), total - 1);
+                    }
+                    partial = true;
+                } catch (NumberFormatException ignored) {
+                    start = 0;
+                    end = total - 1;
+                }
+            }
+            if (start > end || start >= total) {
+                pfd.close();
+                Map<String, String> h = new HashMap<>();
+                h.put("Content-Range", "bytes */" + total);
+                return new WebResourceResponse(mime, null, 416, "Range Not Satisfiable", h, new java.io.ByteArrayInputStream(new byte[0]));
+            }
+            long length = end - start + 1;
+
+            FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
+            fis.getChannel().position(start);
+            InputStream body = new BoundedStream(fis, pfd, length);
+
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Accept-Ranges", "bytes");
+            headers.put("Content-Length", String.valueOf(length));
+            headers.put("Cache-Control", "no-store");
+            if (partial) headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+            return new WebResourceResponse(mime, null, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, body);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Reads at most `remaining` bytes and closes the file descriptor when done. */
+    private static class BoundedStream extends InputStream {
+        private final FileInputStream in;
+        private final ParcelFileDescriptor pfd;
+        private long remaining;
+
+        BoundedStream(FileInputStream in, ParcelFileDescriptor pfd, long remaining) {
+            this.in = in;
+            this.pfd = pfd;
+            this.remaining = remaining;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = in.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buf, int off, int len) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = in.read(buf, off, (int) Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+
+        @Override
+        public int available() {
+            return (int) Math.min(remaining, Integer.MAX_VALUE);
+        }
+
+        @Override
+        public void close() throws IOException {
+            try {
+                in.close();
+            } finally {
+                pfd.close();
+            }
+        }
+    }
+}
