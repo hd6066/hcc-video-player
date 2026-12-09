@@ -41,3 +41,6 @@ npm run build passes (one harmless Vite dynamic/static import warning). Headless
 
 ## Remaining Work
 Build native plugin, test on devices, deploy AI function, connect Study Hub/Quiz bridge, performance test on big libraries.
+- Phase 3: playback speed reset to 1x on every load. Now defaultPlaybackRate is set too, so per-video and default speed persist. Verified on web only.
+- Phase 4: Equalizer, bass, boost, delay and visualizer were disabled for device-scanned (MediaStore) files. They are same-origin, so effects are now enabled. Needs a real Android check.
+- Phase 4 audit (web, verified): SRT load, cue display timing, subtitle delay. Not possible: auto-reading .srt from device storage on Android 13+. Subtitles are added through the file picker or auto-linked when picked together with the video.
