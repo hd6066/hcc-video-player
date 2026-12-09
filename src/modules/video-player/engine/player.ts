@@ -216,7 +216,7 @@ class Player {
       sleepAt: this.state.sleepAt, sleepEnd: this.state.sleepEnd, introS: skip?.introS ?? null, introE: skip?.introE ?? null, outroS: skip?.outroS ?? null,
       audioOnly: item.kind === 'audio', vid: this.state.vid + 1, brightness: this.state.brightness,
     });
-    v.playbackRate = this.state.speed; v.volume = clamp(s.audio.volume, 0, 1);
+    v.defaultPlaybackRate = this.state.speed; v.playbackRate = this.state.speed; v.volume = clamp(s.audio.volume, 0, 1);
     (v as Any).preservesPitch = true;
 
     let type: PState['srcType'] = 'file';
@@ -353,7 +353,7 @@ class Player {
 
   setSpeed(n: number) {
     const sp = clamp(Math.round(n * 100) / 100, 0.25, 4);
-    this.video.playbackRate = sp; this.set({ speed: sp }); void this.savePV({ speed: sp });
+    this.video.defaultPlaybackRate = sp; this.video.playbackRate = sp; this.set({ speed: sp }); void this.savePV({ speed: sp });
   }
   setVolume(n: number) { this.video.muted = false; this.video.volume = clamp(n, 0, 1); patchSettings({ audio: { volume: this.video.volume } }); }
   toggleMute() { this.video.muted = !this.video.muted; }
