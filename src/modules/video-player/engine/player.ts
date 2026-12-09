@@ -1,3 +1,4 @@
+import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
 import { useSyncExternalStore } from 'react';
 import { db } from '../db';
 import { getSettings, patchSettings } from '../settings';
@@ -236,8 +237,9 @@ class Player {
       url = URL.createObjectURL(blob); this.objUrl = url;
     }
     this.set({ srcType: type });
-    const allowFx = type !== 'progressive' || s.audio.effectsOnStreams;
-    if (type === 'progressive' && allowFx) v.crossOrigin = 'anonymous';
+    const sameOrigin = item.source === 'mediastore'; // served by the app's own WebView, no CORS needed
+    const allowFx = type !== 'progressive' || sameOrigin || s.audio.effectsOnStreams;
+    if (type === 'progressive' && allowFx && !sameOrigin) v.crossOrigin = 'anonymous';
 
     this.pendingStart = opts.startAt ?? (s.playback.resume && pos && !pos.completed && pos.position > 5 && (!item.duration || pos.position < item.duration - 8) ? pos.position : null);
     await this.loadSubs(key, pv?.subId);
@@ -264,6 +266,7 @@ class Player {
     const s = getSettings();
     const hls = new Hls({
       maxBufferLength: s.streaming.bufferSeconds, enableWorker: true,
+      ...(useNativeHttp() ? { loader: makeNativeLoader(headers) as unknown as typeof Hls.DefaultConfig.loader } : {}),
       xhrSetup: (xhr: XMLHttpRequest) => { for (const [k, val] of Object.entries(headers)) xhr.setRequestHeader(k, val); },
     });
     this.hls = hls;

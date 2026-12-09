@@ -41,6 +41,12 @@ npm run build passes (one harmless Vite dynamic/static import warning). Headless
 
 ## Remaining Work
 Build native plugin, test on devices, deploy AI function, connect Study Hub/Quiz bridge, performance test on big libraries.
-- Phase 3: playback speed reset to 1x on every load. Now defaultPlaybackRate is set too, so per-video and default speed persist. Verified on web only.
-- Phase 4: Equalizer, bass, boost, delay and visualizer were disabled for device-scanned (MediaStore) files. They are same-origin, so effects are now enabled. Needs a real Android check.
-- Phase 4 audit (web, verified): SRT load, cue display timing, subtitle delay. Not possible: auto-reading .srt from device storage on Android 13+. Subtitles are added through the file picker or auto-linked when picked together with the video.
+
+## Patch log
+- Phase 1: player gesture layer was blocked by the controls overlay (taps/swipes ignored while controls visible; hidden controls still caught taps). Fixed.
+- Phase 1: orientation lock and immersive (status bar hide) now use official Capacitor plugins on Android (@capacitor/screen-orientation, @capacitor/status-bar). Untested on a real device.
+- Phase 3: playback speed reset to 1x on every load (HTML5 resets playbackRate when src changes). Now defaultPlaybackRate is set too, so per-video and default speed persist. Verified on web only.
+- Phase 4: Equalizer, bass, boost, delay and visualizer were disabled for device-scanned (MediaStore) files because they were treated like remote streams. They are same-origin, so effects are now enabled. Not verifiable on web; needs a real Android check.
+- Phase 4 audit (web, verified): SRT load, cue display at the right time, subtitle delay shift. Not possible: reading .srt files from device storage automatically (Android 13+ media permissions do not cover non-media files), so subtitles are added through the file picker or auto-linked when picked together with the video.
+- Phase 5: Android blocked every http:// stream (allowMixedContent was false). Now true, since the user supplies stream URLs.
+- Phase 5: on Android, HLS manifests and segments now load through the native HTTP client (CapacitorHttp) so CORS no longer blocks them, and custom headers/Bearer tokens apply. Loader logic unit-tested with a mock; web HLS regression-tested; real-device check pending. DASH still uses the browser (CORS needed), plain MP4 cannot take custom headers on web.
