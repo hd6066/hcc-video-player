@@ -1,3 +1,4 @@
+import { startBackground, stopBackground } from '../lib/nativePip';
 import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
 import { useSyncExternalStore } from 'react';
 import { db } from '../db';
@@ -88,8 +89,8 @@ class Player {
 
   private bind(v: HTMLVideoElement) {
     const s = () => this.state;
-    v.addEventListener('play', () => { this.set({ playing: true, ended: false }); this.fx?.resume(); });
-    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); });
+    v.addEventListener('play', () => { this.set({ playing: true, ended: false }); this.fx?.resume(); if (getSettings().playback.backgroundAudio && this.state.item) startBackground(this.state.item.name); });
+    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); stopBackground(); });
     v.addEventListener('waiting', () => this.set({ buffering: true }));
     v.addEventListener('playing', () => { this.set({ buffering: false, error: null }); this.retries = 0; this.measureFps(); this.abLoop(); });
     v.addEventListener('canplay', () => this.set({ buffering: false }));
@@ -319,6 +320,7 @@ class Player {
 
   close() {
     void this.savePos(true);
+    stopBackground();
     this.openToken++;
     this.video.pause();
     this.destroyEngines();

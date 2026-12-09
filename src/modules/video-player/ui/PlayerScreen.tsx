@@ -1,3 +1,4 @@
+import { enterNativePip, hookPip, nativePipSupported, setAutoPip, usePipActive } from '../lib/nativePip';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
@@ -34,6 +35,14 @@ function VideoControls() {
   const cfg = useSettings();
   const { time, duration } = useClock();
   const [show, setShow] = useState(true);
+  const [nativePip, setNativePip] = useState(false);
+  const pipOn = usePipActive();
+  useEffect(() => { hookPip(); void nativePipSupported().then(setNativePip); }, []);
+  useEffect(() => {
+    const v = st.item?.kind === 'video' && !st.audioOnly && st.playing && cfg.playback.autoPip;
+    setAutoPip(!!v, st.item?.width ?? 16, st.item?.height ?? 9);
+    return () => setAutoPip(false, 16, 9);
+  }, [st.item, st.audioOnly, st.playing, cfg.playback.autoPip]);
   const [sheet, setSheet] = useState<SheetId>(null);
   const [hud, setHud] = useState<Hud>(null);
   const [fs, setFs] = useState(!!document.fullscreenElement);
@@ -141,6 +150,7 @@ function VideoControls() {
     else toast('Orientation lock is not supported by this browser/WebView.');
   };
   const pip = async () => {
+    if (nativePip) { if (!(await enterNativePip(st.item?.width ?? 16, st.item?.height ?? 9))) toast('Picture-in-Picture is not available right now'); return; }
     try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await player.video.requestPictureInPicture(); }
     catch { toast('Picture-in-Picture is not available for this video here'); }
   };
@@ -154,7 +164,7 @@ function VideoControls() {
   };
 
   const C = cfg.controls;
-  const dim = show ? 'opacity-100' : 'invisible opacity-0';
+  const dim = show && !pipOn ? 'opacity-100' : 'invisible opacity-0';
   const loopIcon = st.loop === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />;
   const ic = (on: boolean) => `rounded-full p-2.5 transition active:scale-90 ${on ? 'bg-primary' : 'bg-white/10'}`;
 
@@ -184,7 +194,7 @@ function VideoControls() {
               <div className="text-[11px] text-white/60">{st.srcType === 'hls' ? 'HLS stream' : st.srcType === 'dash' ? 'DASH stream' : st.item?.height ? `${st.item.width}×${st.item.height}` : ''}</div></div>
             {st.levels.length > 0 && <button className="chip" onClick={() => setSheet('quality')}><Layers size={14} />{st.level < 0 ? 'Auto' : st.levels[st.level]?.label}</button>}
             {C.cast && caps.remotePlayback && <button aria-label="Cast" onClick={cast} className={ic(false)}><Cast size={18} /></button>}
-            {C.pip && caps.pip && <button aria-label="Picture in picture" onClick={pip} className={ic(false)}><PictureInPicture2 size={18} /></button>}
+            {C.pip && (caps.pip || nativePip) && <button aria-label="Picture in picture" onClick={pip} className={ic(false)}><PictureInPicture2 size={18} /></button>}
             <button aria-label="More" onClick={() => setSheet('more')} className={ic(false)}><MoreVertical size={18} /></button>
           </div>
 

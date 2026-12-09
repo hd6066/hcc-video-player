@@ -1,3 +1,4 @@
+import { isNativePlatform } from '../lib/native';
 import { useEffect, useState } from 'react';
 import {
   Activity, Archive, RefreshCw, Brain, Cpu, GraduationCap, HardDrive, Hand, Headphones, Layers, Lock, Palette, Play, ShieldCheck, Subtitles, UserCog,
@@ -85,8 +86,13 @@ function PlaybackSettings() {
         <ControlToggles />
       </Section>
       <Section title="Background">
-        <Unavailable title="Guaranteed background audio" why={WEB_UNAVAILABLE.trueBackgroundAudio} />
-        <ToggleRow title="Lock-screen / notification controls" sub="Media Session API where the browser supports it" checked={p.backgroundAudio} onChange={(v) => set({ backgroundAudio: v })} />
+        {isNativePlatform()
+          ? <ToggleRow title="Keep playing in background" sub="Android foreground service with a notification, so audio continues when you leave the app or turn the screen off" checked={p.backgroundAudio} onChange={(v) => set({ backgroundAudio: v })} />
+          : <>
+              <Unavailable title="Guaranteed background audio" why={WEB_UNAVAILABLE.trueBackgroundAudio} />
+              <ToggleRow title="Lock-screen / notification controls" sub="Media Session API where the browser supports it" checked={p.backgroundAudio} onChange={(v) => set({ backgroundAudio: v })} />
+            </>}
+        {isNativePlatform() && <ToggleRow title="Auto Picture-in-Picture" sub="Pressing Home while a video plays shrinks it into a floating window (Android 8+)" checked={p.autoPip} onChange={(v) => set({ autoPip: v })} />}
       </Section>
     </Screen>
   );

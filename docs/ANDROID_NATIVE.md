@@ -7,3 +7,6 @@ Until it is installed the Decoder screen shows "Not installed" and dependent con
 
 ## Device media scan (implemented, untested on a device)
 `native/android/` holds a small Capacitor plugin (`HccMediaStore`) and a WebView client. The CI workflow copies it into the generated `android/` project and adds the media permissions. It lists videos/music from MediaStore, makes thumbnails natively, and serves `/_hcc_media_/{video|audio}/{id}` with HTTP Range so seeking works. The Media3/ExoPlayer engine is still not included.
+
+## Picture-in-Picture and background playback (Phase 6)
+CI adds to AndroidManifest.xml: FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, supportsPictureInPicture on the activity, and the HccPlaybackService declaration. Plugin methods: pipSupported, enterPip, setAutoPip, startBackground, stopBackground; event "pip".

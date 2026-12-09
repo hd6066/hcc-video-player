@@ -2,13 +2,17 @@ package in.hcc.premiumvideoplayer;
 
 import android.Manifest;
 import android.content.ContentResolver;
+import android.app.PictureInPictureParams;
 import android.content.ContentUris;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.Rational;
 import android.util.Size;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -42,6 +46,82 @@ public class HccMediaStorePlugin extends Plugin {
             if (getPermissionState(a) != PermissionState.GRANTED) return false;
         }
         return true;
+    }
+
+    /* ---------- Picture-in-Picture and background playback ---------- */
+    static boolean autoPip = false;
+    static int pipW = 16;
+    static int pipH = 9;
+    private static HccMediaStorePlugin inst;
+
+    @Override
+    public void load() {
+        inst = this;
+    }
+
+    static PictureInPictureParams pipParams() {
+        double r = (double) pipW / (double) Math.max(1, pipH);
+        r = Math.max(0.5, Math.min(2.3, r));
+        return new PictureInPictureParams.Builder().setAspectRatio(new Rational((int) Math.round(r * 1000), 1000)).build();
+    }
+
+    static void dispatchPip(boolean active) {
+        if (inst != null) {
+            JSObject o = new JSObject();
+            o.put("active", active);
+            inst.notifyListeners("pip", o);
+        }
+    }
+
+    @PluginMethod
+    public void pipSupported(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("ok", Build.VERSION.SDK_INT >= 26 && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setAutoPip(PluginCall call) {
+        autoPip = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        pipW = call.getInt("w", 16);
+        pipH = call.getInt("h", 9);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void enterPip(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 26) {
+            call.reject("Picture-in-Picture needs Android 8 or newer");
+            return;
+        }
+        pipW = call.getInt("w", 16);
+        pipH = call.getInt("h", 9);
+        try {
+            boolean ok = getActivity().enterPictureInPictureMode(pipParams());
+            if (ok) call.resolve();
+            else call.reject("Android refused Picture-in-Picture");
+        } catch (Exception e) {
+            call.reject("Picture-in-Picture failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void startBackground(PluginCall call) {
+        try {
+            Intent i = new Intent(getContext(), HccPlaybackService.class);
+            i.putExtra("title", call.getString("title", "Playing"));
+            if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i);
+            else getContext().startService(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not start background playback: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void stopBackground(PluginCall call) {
+        getContext().stopService(new Intent(getContext(), HccPlaybackService.class));
+        call.resolve();
     }
 
     @PluginMethod

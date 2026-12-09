@@ -16,8 +16,15 @@ interface Plugin {
   requestAccess(): Promise<{ granted: boolean }>;
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
+  pipSupported(): Promise<{ ok: boolean }>;
+  setAutoPip(o: { enabled: boolean; w: number; h: number }): Promise<void>;
+  enterPip(o: { w: number; h: number }): Promise<void>;
+  startBackground(o: { title: string }): Promise<void>;
+  stopBackground(): Promise<void>;
+  addListener(ev: 'pip', cb: (e: { active: boolean }) => void): Promise<{ remove(): Promise<void> }>;
 }
 const P = registerPlugin<Plugin>('HccMediaStore');
+export const nativeShell = P;
 
 let avail: Promise<boolean> | null = null;
 export function mediaStoreAvailable(): Promise<boolean> {
