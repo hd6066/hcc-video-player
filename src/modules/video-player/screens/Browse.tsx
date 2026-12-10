@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Eye, EyeOff, Folder, ListMusic, Play, Plus, Trash2, Shuffle, X } from 'lucide-react';
+import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, openMedia } from '../ui/MediaViews';
@@ -8,7 +8,7 @@ import { patchSettings, useSettings } from '../settings';
 import { nav, q, useRoute } from '../lib/router';
 import { findDuplicates, removeMedia } from '../lib/files';
 import { player, usePlayer } from '../engine/player';
-import { fmtSize } from '../lib/util';
+import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
 import { toast } from '../lib/toast';
 
@@ -67,11 +67,17 @@ export function PlaylistDetail() {
   const pl = useLiveQuery(() => db.playlists.get(id), [id]);
   const items = useLiveQuery(async () => (pl ? ((await db.media.bulkGet(pl.keys)).filter(Boolean) as MediaItem[]) : []), [pl], [] as MediaItem[]);
   const lib = useSettings().library;
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState('');
   if (!pl) return <Screen title="Playlist"><Empty text="Playlist not found." /></Screen>;
   const keys = items.map((m) => m.key);
   const move = async (k: string, d: number) => { const a = [...pl.keys]; const i = a.indexOf(k), j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; await db.playlists.update(id, { keys: a }); };
   return (
-    <Screen title={pl.name} actions={<button aria-label="Delete playlist" className="rounded-full bg-surface p-2" onClick={async () => { if (confirm('Delete this playlist? Media files are not deleted.')) { await db.playlists.delete(id); history.back(); } }}><Trash2 size={18} className="text-red-400" /></button>}>
+    <Screen title={pl.name} actions={<div className="flex gap-2">
+      <button aria-label="Rename playlist" className="rounded-full bg-surface p-2" onClick={() => { setNewName(pl.name); setRenaming(true); }}><Pencil size={18} /></button>
+      <button aria-label="Duplicate playlist" className="rounded-full bg-surface p-2" onClick={async () => { await db.playlists.add({ name: `${pl.name} (copy)`, keys: [...pl.keys], createdAt: Date.now() }); toast('Playlist copied'); }}><Copy size={18} /></button>
+      <button aria-label="Delete playlist" className="rounded-full bg-surface p-2" onClick={async () => { if (confirm('Delete this playlist? Media files are not deleted.')) { await db.playlists.delete(id); history.back(); } }}><Trash2 size={18} className="text-red-400" /></button></div>}>
+      {items.length > 0 && <p className="mb-2 text-xs text-muted">{items.length} items · {fmtTime(items.reduce((t, m) => t + (m.duration || 0), 0))} total</p>}
       {items.length > 0 && <div className="mb-3 flex gap-2">
         <button className="btn btn-primary flex-1" onClick={() => openMedia(items[0], keys)}><Play size={16} />Play all</button>
         <button className="btn btn-ghost flex-1" onClick={() => { const s = [...items].sort(() => Math.random() - 0.5); openMedia(s[0], s.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button></div>}
@@ -85,6 +91,10 @@ export function PlaylistDetail() {
               <button aria-label="Remove" onClick={() => db.playlists.update(id, { keys: pl.keys.filter((k) => k !== m.key) })}><X size={16} className="text-muted" /></button>
             </div>))}
         </div>)}
+      <Sheet open={renaming} onClose={() => setRenaming(false)} title="Rename playlist">
+        <input className="input mb-3" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} />
+        <button className="btn btn-primary w-full" onClick={async () => { if (newName.trim()) { await db.playlists.update(id, { name: newName.trim() }); setRenaming(false); } }}>Save</button>
+      </Sheet>
       <p className="mt-3 text-xs text-muted">Playlist loop and auto-play-next are in the player (Loop button / Queue). View: {lib.view}.</p>
     </Screen>
   );
