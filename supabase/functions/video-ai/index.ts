@@ -1,11 +1,12 @@
 // Supabase Edge Function (Deno): backend for the optional AI module.
-// NOT deployed or tested in this build. Deploy: supabase functions deploy video-ai
+// Deploy: Supabase dashboard > Edge Functions > paste this file, or `supabase functions deploy video-ai`.
 // Secrets: supabase secrets set AI_API_KEY=... AI_API_URL=https://api.openai.com/v1/chat/completions AI_MODEL=gpt-4o-mini
+// Optional secret AI_ACCESS_TOKEN: if set, the app must send the same value (Settings > AI > Access token).
 // Works with any OpenAI-compatible chat-completions endpoint. Keep verify_jwt enabled.
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-hcc-token',
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
@@ -30,10 +31,15 @@ const langName = (l: string) => (l === 'hi' ? 'Hindi' : 'English');
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Optional shared secret: set AI_ACCESS_TOKEN in secrets and the same value in the app, so a leaked anon key alone cannot spend your AI credit.
+  const need = Deno.env.get('AI_ACCESS_TOKEN');
+  if (need && req.headers.get('x-hcc-token') !== need) return json({ error: 'Not authorised: access token missing or wrong.' }, 401);
+  if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   try {
     const b = await req.json();
     const text: string = (b.text ?? '').slice(0, 120_000);
     switch (b.action) {
+      case 'ping': return json({ result: 'ok' });
       case 'summary': {
         const how = b.mode === 'short' ? 'a short summary (3-5 sentences)' : b.mode === 'detailed' ? 'a detailed structured summary' : 'a bullet list of key points, each with its [timestamp]';
         return json({ result: await chat(`${RULES} Write ${how} in ${langName(b.lang)}.`, text) });

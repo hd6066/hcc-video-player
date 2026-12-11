@@ -23,7 +23,7 @@ export interface Settings {
   audio: { volume: number; boost: number; eqEnabled: boolean; eq: number[]; bass: number; effectsOnStreams: boolean };
   streaming: { bufferSeconds: number; retries: number };
   security: { pinHash: string; pinSalt: string; appLock: boolean; lockAfterMin: number; privateMode: boolean };
-  ai: { enabled: boolean; endpoint: string; anonKey: string; dailyLimit: number; usedDay: string; usedCount: number; lang: 'en' | 'hi' };
+  ai: { enabled: boolean; endpoint: string; anonKey: string; accessToken: string; dailyLimit: number; usedDay: string; usedCount: number; lang: 'en' | 'hi' };
   edu: { enabled: boolean; autoCompletePct: number; popQuizzes: boolean };
   admin: {
     role: Role; storageLimitMB: number;
@@ -50,7 +50,7 @@ export const DEFAULTS: Settings = {
   audio: { volume: 1, boost: 1, eqEnabled: false, eq: [0, 0, 0, 0, 0], bass: 0, effectsOnStreams: false },
   streaming: { bufferSeconds: 30, retries: 4 },
   security: { pinHash: '', pinSalt: '', appLock: false, lockAfterMin: 1, privateMode: false },
-  ai: { enabled: false, endpoint: '', anonKey: '', dailyLimit: 30, usedDay: '', usedCount: 0, lang: 'en' },
+  ai: { enabled: false, endpoint: '', anonKey: '', accessToken: '', dailyLimit: 30, usedDay: '', usedCount: 0, lang: 'en' },
   edu: { enabled: true, autoCompletePct: 90, popQuizzes: true },
   admin: {
     role: 'admin', storageLimitMB: 0,

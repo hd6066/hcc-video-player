@@ -9,6 +9,7 @@ import { clearThumbCache } from '../lib/files';
 import { exportBackup, restoreBackup } from '../lib/backup';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
+import { aiPing } from '../lib/ai';
 import { pickFilesInput } from '../lib/files';
 import { mediaStoreAvailable } from '../lib/mediastore';
 import { APP_BUILD, cachedUpdate, checkUpdate, openUpdate, type UpdateInfo } from '../lib/update';
@@ -114,11 +115,14 @@ export function AISettings() {
         <div className="space-y-2 p-4"><label className="text-xs text-muted">Backend endpoint (Supabase Edge Function URL)</label>
           <input className="input" placeholder="https://<project>.supabase.co/functions/v1/video-ai" value={ai.endpoint} onChange={(e) => set({ endpoint: e.target.value })} />
           <label className="text-xs text-muted">Public anon key (not the AI provider key)</label>
-          <input className="input" value={ai.anonKey} onChange={(e) => set({ anonKey: e.target.value })} /></div>
+          <input className="input" value={ai.anonKey} onChange={(e) => set({ anonKey: e.target.value })} />
+          <label className="text-xs text-muted">Access token (optional, must match AI_ACCESS_TOKEN in the backend)</label>
+          <input className="input" type="password" value={ai.accessToken} onChange={(e) => set({ accessToken: e.target.value })} />
+          <button className="btn btn-ghost w-full" onClick={async () => { try { toast(await aiPing(), 3500); } catch (e) { toast((e as Error).message.replace(/^Failed to fetch$/, 'Cannot reach the endpoint (offline, wrong URL or CORS).'), 5500); } }}>Test connection (free)</button></div>
         <SelectRow title="Answer language" value={ai.lang} options={[{ v: 'en', l: 'English' }, { v: 'hi', l: 'हिन्दी' }]} onChange={(v) => set({ lang: v })} />
         <SliderRow title="Daily request limit (0 = unlimited)" value={ai.dailyLimit} min={0} max={200} step={5} onChange={(v) => set({ dailyLimit: v })} />
       </Section>
-      <p className="px-1 text-xs text-muted">The AI provider key lives only in the backend function's secrets (see supabase/functions/video-ai). The function is provided but not deployed or tested in this build. Used today: {ai.usedCount}.</p>
+      <p className="px-1 text-xs text-muted">The AI provider key lives only in the backend function's secrets (see supabase/functions/video-ai). The function is provided; deploy it yourself, then use Test connection. Used today: {ai.usedCount}.</p>
     </Screen>
   );
 }

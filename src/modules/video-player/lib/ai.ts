@@ -16,12 +16,12 @@ function useQuota() {
 }
 
 async function call<T>(action: string, body: Record<string, unknown>): Promise<T> {
-  const { endpoint, anonKey } = getSettings().ai;
+  const { endpoint, anonKey, accessToken } = getSettings().ai;
   if (!aiAvailable()) throw new Error('AI is turned off or no backend endpoint is configured.');
   useQuota();
   const r = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(accessToken ? { 'x-hcc-token': accessToken } : {}), ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}) },
     body: JSON.stringify({ action, ...body }),
   });
   const j = await r.json().catch(() => ({}));
@@ -71,4 +71,20 @@ export async function aiTranslate(cues: Cue[], to: 'hi' | 'en', onProgress?: (p:
     onProgress?.(Math.min(1, (i + B) / cues.length));
   }
   return out;
+}
+
+/** Free connectivity check: hits the backend's "ping" action, which never calls the AI provider and is not counted against the daily limit. */
+export async function aiPing(): Promise<string> {
+  const { endpoint, anonKey, accessToken } = getSettings().ai;
+  if (!endpoint) throw new Error('Enter the backend endpoint first.');
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(accessToken ? { 'x-hcc-token': accessToken } : {}), ...(anonKey ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` } : {}) },
+    body: JSON.stringify({ action: 'ping' }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error(j.error || 'Rejected (401): check the anon key and access token.');
+  if (r.status === 404) throw new Error('Function not found (404): deploy video-ai or fix the URL.');
+  if (!r.ok || j.error) throw new Error(j.error || `Backend error ${r.status}`);
+  return 'Backend reachable';
 }
