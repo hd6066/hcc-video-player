@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet } from '../ui/ui';
 import { MediaBrowser, Thumb, openMedia, usePositions } from '../ui/MediaViews';
@@ -13,7 +13,7 @@ import { hasPin, useSecurity } from '../lib/security';
 import { nav, q, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
-import { mediaStoreAvailable, scanDevice } from '../lib/mediastore';
+import { mediaStoreAvailable, scanDevice, trashDeviceMedia } from '../lib/mediastore';
 
 export function useDeviceScan() {
   const [available, setAvailable] = useState(false);
@@ -152,6 +152,12 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
             const n = await moveToPrivate(keys, true); toast(`${n} moved to Private (copied into app storage; the original file stays where it was)`, 5000); clear();
           }}><Lock size={20} /></button>
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
+          {dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
+            const dk = keys.filter((k) => k.startsWith('ms:'));
+            if (!confirm(`Move ${dk.length} file(s) from your phone to the Trash? Android will ask you to confirm. You can restore them from the Gallery/Files Trash for about 30 days.`)) return;
+            try { if (await trashDeviceMedia(dk)) { await removeMedia(dk); toast(`${dk.length} file(s) moved to Trash`); clear(); } else toast('Cancelled. Nothing was deleted.'); }
+            catch (e) { toast((e as Error).message || 'Could not delete', 5000); }
+          }}><Trash size={20} className="text-red-400" /></button>}
           <button aria-label="Remove from library" onClick={async () => { if (confirm(`Remove ${keys.length} item(s) from the library? Your original files on the device are not deleted.`)) { await removeMedia(keys); clear(); } }}><Trash2 size={20} className="text-red-400" /></button>
         </div>)}
 

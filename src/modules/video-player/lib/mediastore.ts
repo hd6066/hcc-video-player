@@ -17,6 +17,7 @@ interface Plugin {
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
   immersive(o: { on: boolean }): Promise<void>;
+  trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
   biometricAvailable(): Promise<{ ok: boolean }>;
@@ -115,4 +116,11 @@ export async function autoScan(): Promise<void> {
   if (Date.now() - last < 5 * 60_000) return;
   const r = await scanDevice({ interactive: false });
   if (r) localStorage.setItem('hcc.lastScan', String(Date.now()));
+}
+
+/** Asks Android to move the real files to the system Trash (Android 11+). The system shows its own permission dialog. */
+export async function trashDeviceMedia(keys: string[]): Promise<boolean> {
+  const items = keys.map((k) => k.split(':')).filter((p) => p[0] === 'ms' && p[2]).map((p) => ({ kind: p[1], id: Number(p[2]) }));
+  if (!items.length) return false;
+  return !!(await P.trashMedia({ items })).ok;
 }

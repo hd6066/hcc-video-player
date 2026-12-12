@@ -3,6 +3,9 @@ package in.hcc.premiumvideoplayer;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.app.PictureInPictureParams;
+import android.app.PendingIntent;
+import java.util.ArrayList;
+import java.util.List;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -169,6 +172,46 @@ public class HccMediaStorePlugin extends Plugin {
             o.put("error", d.getStringExtra("error") == null ? "" : d.getStringExtra("error"));
         }
         call.resolve(o);
+    }
+
+    /* ---------- Move device files to the system Trash (Android 11+, with the system permission dialog) ---------- */
+    static final int REQ_TRASH = 7311;
+    private static PluginCall pendingTrash;
+
+    static void onTrashResult(int resultCode) {
+        PluginCall c = pendingTrash;
+        pendingTrash = null;
+        if (c == null) return;
+        JSObject o = new JSObject();
+        o.put("ok", resultCode == android.app.Activity.RESULT_OK);
+        c.resolve(o);
+    }
+
+    @PluginMethod
+    public void trashMedia(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 30) {
+            call.reject("Moving device files to Trash needs Android 11 or newer.");
+            return;
+        }
+        try {
+            JSArray arr = call.getArray("items");
+            List<Uri> uris = new ArrayList<Uri>();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                Uri base = "audio".equals(o.optString("kind")) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                uris.add(ContentUris.withAppendedId(base, o.getLong("id")));
+            }
+            if (uris.isEmpty()) {
+                call.reject("Nothing to move.");
+                return;
+            }
+            PendingIntent pi = MediaStore.createTrashRequest(getContext().getContentResolver(), uris, true);
+            pendingTrash = call;
+            getActivity().startIntentSenderForResult(pi.getIntentSender(), REQ_TRASH, null, 0, 0, 0);
+        } catch (Exception e) {
+            pendingTrash = null;
+            call.reject("Could not ask Android to move the files: " + e.getMessage());
+        }
     }
 
     @PluginMethod

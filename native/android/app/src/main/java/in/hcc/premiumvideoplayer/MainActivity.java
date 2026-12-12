@@ -1,6 +1,7 @@
 package in.hcc.premiumvideoplayer;
 
 import android.app.PictureInPictureParams;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,6 +27,13 @@ public class MainActivity extends BridgeActivity {
                 // PiP not allowed right now
             }
         }
+    }
+
+    /** Result of the system "move to Trash" dialog (public: widening access is always allowed when overriding). */
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == HccMediaStorePlugin.REQ_TRASH) HccMediaStorePlugin.onTrashResult(resultCode);
     }
 
     @Override
