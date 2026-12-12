@@ -1,14 +1,16 @@
+import { groupByName, type Group } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet } from '../ui/ui';
-import { MediaBrowser } from '../ui/MediaViews';
+import { MediaBrowser, Thumb, openMedia, usePositions } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
 import { toast } from '../lib/toast';
+import { fmtTime } from '../lib/util';
 import { hasPin, useSecurity } from '../lib/security';
-import { nav, useRoute } from '../lib/router';
+import { nav, q, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
 import { mediaStoreAvailable, scanDevice } from '../lib/mediastore';
@@ -86,7 +88,11 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     return l;
   }, [raw, kind, lib, folder, search, mode]);
 
-  const queue = items.map((m) => m.key);
+  const gKey = route.query.get('g');
+  const split = useMemo(() => (lib.groupBy === 'name' && mode === 'all' && !search ? groupByName(items) : null), [items, lib.groupBy, mode, search]);
+  const openGroup: Group | undefined = gKey && split ? split.groups.find((g) => g.key === gKey) : undefined;
+  const shown = openGroup ? openGroup.items : split ? split.singles : items;
+  const queue = shown.map((m) => m.key);
   const keys = [...sel];
   const clear = () => setSel(new Set());
   const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -101,13 +107,14 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   ) : (
     <div className="flex gap-1.5">
       <button aria-label="Search" onClick={() => setShowSearch((v) => !v)} className="rounded-full bg-surface p-2"><Search size={18} /></button>
+      {mode === 'all' && <button aria-label={lib.groupBy === 'name' ? 'Turn off grouping by name' : 'Group by name'} onClick={() => { patchSettings({ library: { groupBy: lib.groupBy === 'name' ? 'none' : 'name' } }); if (gKey) nav(route.path); }} className={`rounded-full p-2 ${lib.groupBy === 'name' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
       <button aria-label="Sort" onClick={() => setSortOpen(true)} className="rounded-full bg-surface p-2"><ArrowDownUp size={18} /></button>
       <button aria-label="Toggle view" onClick={() => patchSettings({ library: { view: lib.view === 'grid' ? 'list' : 'grid' } })} className="rounded-full bg-surface p-2">{lib.view === 'grid' ? <List size={18} /> : <Grid2X2 size={18} />}</button>
     </div>
   );
 
   return (
-    <Screen title={folder ?? title} actions={actions} noBack={!folder && mode === 'all' && !!kind}>
+    <Screen title={openGroup?.title ?? folder ?? title} actions={actions} noBack={!folder && mode === 'all' && !!kind}>
       {showSearch && <input autoFocus className="input mb-3" placeholder="Search by name…" value={search} onChange={(e) => setSearch(e.target.value)} />}
       {prog && <div className="mb-3 rounded-xl bg-surface p-3 text-xs">Importing {prog.done}/{prog.total} · {prog.current}</div>}
       {mode === 'all' && !selecting && dev.available && (
@@ -119,7 +126,12 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         </div>)}
       {raw === undefined ? null : items.length === 0 ? (
         <Empty text={mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
-      ) : <MediaBrowser items={items} view={lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />}
+      ) : <>
+        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
+        {openGroup && <GroupBar g={openGroup} />}
+        {split && !openGroup && split.groups.length > 0 && split.singles.length > 0 && <div className="mb-2 mt-4 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Other files</div>}
+        <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
+      </>}
 
       {selecting && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
@@ -180,5 +192,41 @@ function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () => void
       <p className="mb-3 text-xs text-muted">Library folders are virtual on web: files on the device are not moved.</p>
       <button className="btn btn-primary w-full" onClick={async () => { if (name.trim()) { await db.media.where('key').anyOf(keys).modify({ folder: name.trim() }); toast('Moved'); } onClose(); }}>Move</button>
     </Sheet>
+  );
+}
+
+function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (key: string) => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {groups.map((g) => {
+        const dur = g.items.reduce((t, m) => t + (m.duration || 0), 0);
+        return (
+          <button key={g.key} onClick={() => onOpen(g.key)} className="flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2">
+            <Thumb m={g.items[0]} className="h-16 w-28 shrink-0 rounded-xl" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">{g.title}</div>
+              <div className="mt-0.5 text-xs text-muted">{g.items.length} {g.items[0].kind === 'audio' ? 'tracks' : 'videos'}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
+            </div>
+            <FolderIcon size={16} className="text-muted" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function GroupBar({ g }: { g: Group }) {
+  const pos = usePositions();
+  const keys = g.items.map((m) => m.key);
+  const next = g.items.find((m) => !pos.get(m.key)?.completed) ?? g.items[0];
+  const done = g.items.filter((m) => pos.get(m.key)?.completed).length;
+  return (
+    <div className="mb-3">
+      <p className="mb-2 text-xs text-muted">{g.items.length} items in order · {done} watched. Auto-play next follows this order.</p>
+      <div className="flex gap-2">
+        <button className="btn btn-primary flex-1" onClick={() => openMedia(next, keys)}><Play size={16} />{done ? 'Continue' : 'Play all'}</button>
+        <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>
+      </div>
+    </div>
   );
 }

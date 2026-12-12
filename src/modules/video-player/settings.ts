@@ -29,7 +29,7 @@ export interface Settings {
     role: Role; storageLimitMB: number;
     features: { ai: boolean; edu: boolean; downloads: boolean; streaming: boolean; privateFolder: boolean; compare: boolean };
   };
-  library: { view: 'grid' | 'list'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean };
+  library: { view: 'grid' | 'list'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean; groupBy: 'name' | 'none' };
   profile: ProfileName;
   batterySaver: 'auto' | 'on' | 'off';
   autoResumeDownloads: boolean;
@@ -56,7 +56,7 @@ export const DEFAULTS: Settings = {
     role: 'admin', storageLimitMB: 0,
     features: { ai: true, edu: true, downloads: true, streaming: true, privateFolder: true, compare: true },
   },
-  library: { view: 'grid', sort: 'date', dir: 'desc', hiddenFolders: [], importMode: 'auto', showHidden: false, autoScan: true },
+  library: { view: 'grid', sort: 'date', dir: 'desc', hiddenFolders: [], importMode: 'auto', showHidden: false, autoScan: true, groupBy: 'name' },
   profile: 'movie',
   batterySaver: 'auto',
   autoResumeDownloads: true,
