@@ -72,3 +72,6 @@ export function fileNameFromUrl(url: string) {
     return decodeURIComponent(p || 'stream');
   } catch { return 'stream'; }
 }
+
+/** Watch time for analytics: seconds under a minute, otherwise whole minutes. */
+export const fmtWatched = (sec: number) => (sec < 60 ? `${Math.round(sec)} s` : `${Math.round(sec / 60)} min`);

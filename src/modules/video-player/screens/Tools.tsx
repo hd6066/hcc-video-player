@@ -10,7 +10,7 @@ import { addUrlItem, importPicked, moveToPrivate, pickFiles, removeMedia, resolv
 import { encryptText } from '../lib/crypto';
 import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
-import { fmtSize, fmtTime, fileNameFromUrl } from '../lib/util';
+import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
 import { hasPin, lockPrivate, unlockPrivate, useSecurity } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
@@ -210,7 +210,7 @@ export function Learning() {
         {[['Completed', String(done)], ['Minutes', String(mins)], ['Quiz accuracy', acc == null ? '—' : `${acc}%`]].map(([k, v]) => <div key={k} className="card p-3"><div className="text-xl font-semibold text-secondary">{v}</div><div className="text-[11px] text-muted">{k}</div></div>)}
       </div>
       <Section title="Last 7 days">{daily.length ? daily.map((d) => <div key={d.day} className="px-4 py-2 text-xs"><div className="mb-1 flex justify-between"><span>{d.day}</span><span className="text-muted">{Math.round(d.seconds / 60)} min</span></div><Progress value={d.seconds / max} /></div>) : <Row title="No study time yet" />}</Section>
-      <Section title="Lectures">{learn.length ? learn.map((l) => <Row key={l.key} title={name(l.key)} sub={`${Math.round(l.watched / 60)} min watched`} right={<span className={l.completed ? 'text-green-400' : 'text-muted'}>{l.completed ? 'Done' : 'In progress'}</span>} onClick={() => nav(`/info/${encodeURIComponent(l.key)}`)} />) : <Row title="No lectures tracked yet" />}</Section>
+      <Section title="Lectures">{learn.length ? learn.map((l) => <Row key={l.key} title={name(l.key)} sub={`${fmtWatched(l.watched)} watched`} right={<span className={l.completed ? 'text-green-400' : 'text-muted'}>{l.completed ? 'Done' : 'In progress'}</span>} onClick={() => nav(`/info/${encodeURIComponent(l.key)}`)} />) : <Row title="No lectures tracked yet" />}</Section>
       <Section title="Revision playlist">
         <div className="p-3 text-sm"><p className="mb-2 text-xs text-muted">{revKeys.length} lecture(s) have doubts or revision marks.</p>
           <button className="btn btn-primary w-full" disabled={!revKeys.length} onClick={async () => { await db.playlists.put({ id: (await db.playlists.where('name').equals('Revision').first())?.id, name: 'Revision', keys: revKeys, createdAt: Date.now() }); toast('Revision playlist updated'); nav('/playlists'); }}>Create / refresh “Revision” playlist</button></div>

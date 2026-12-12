@@ -1,3 +1,4 @@
+import { getHccBridge } from '../integration/hccBridge';
 import { startBackground, stopBackground } from '../lib/nativePip';
 import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
 import { useSyncExternalStore } from 'react';
@@ -508,7 +509,9 @@ class Player {
     if (s.edu.enabled && st.playing && elapsed > 0) {
       const row = (await db.learning.get(it.key)) ?? { key: it.key, watched: 0, completed: 0 as 0 | 1, lastAt: 0 };
       const pct = dur ? (v.currentTime / dur) * 100 : 0;
-      await db.learning.put({ ...row, watched: row.watched + elapsed, lastAt: now, completed: row.completed || pct >= s.edu.autoCompletePct ? 1 : 0 });
+      const nowDone = row.completed || pct >= s.edu.autoCompletePct ? 1 : 0;
+      await db.learning.put({ ...row, watched: row.watched + elapsed, lastAt: now, completed: nowDone });
+      if (nowDone && !row.completed) { try { getHccBridge().onLectureCompleted?.(it.key); } catch { /* bridge errors must not break playback */ } }
       const day = todayStr();
       const d = (await db.daily.get(day)) ?? { day, seconds: 0 };
       await db.daily.put({ day, seconds: d.seconds + elapsed });

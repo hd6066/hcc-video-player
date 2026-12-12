@@ -4,7 +4,7 @@ import { Bookmark as BookmarkIcon, FileText, Plus, Trash2 } from 'lucide-react';
 import { db } from '../db';
 import { player, useClock, usePlayer } from '../engine/player';
 import { currentRole, getHccBridge } from '../integration/hccBridge';
-import { fmtTime, download } from '../lib/util';
+import { fmtTime, fmtWatched, download } from '../lib/util';
 import { toast } from '../lib/toast';
 import { pickFilesInput } from '../lib/files';
 import { useSettings } from '../settings';
@@ -48,7 +48,7 @@ export function EduPanel() {
     <div>
       <div className="mb-3 flex items-center gap-2 text-xs text-muted">
         <span>Role: <b className="text-white">{role}</b></span>
-        <span>· {learn?.completed ? 'Completed ✓' : `Watched ${Math.round((learn?.watched ?? 0) / 60)} min`}</span>
+        <span>· {learn?.completed ? 'Completed ✓' : `Watched ${fmtWatched(learn?.watched ?? 0)}`}</span>
         <button className="chip ml-auto" onClick={async () => { await db.learning.put({ key, watched: learn?.watched ?? 0, completed: learn?.completed ? 0 : 1, lastAt: Date.now() }); if (!learn?.completed) getHccBridge().onLectureCompleted?.(key); }}>{learn?.completed ? 'Mark incomplete' : 'Mark complete'}</button>
       </div>
       <div className="mb-3 flex gap-2 overflow-x-auto">{TABS.filter(([t]) => t !== 'teacher' || true).map(([t, l]) => <button key={t} className={`chip shrink-0 ${tab === t ? 'chip-on' : ''}`} onClick={() => setTab(t)}>{l}</button>)}</div>
