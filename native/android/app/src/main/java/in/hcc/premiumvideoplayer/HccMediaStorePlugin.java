@@ -13,6 +13,11 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Rational;
+import android.view.Window;
+import android.view.WindowManager;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import android.util.Size;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -71,6 +76,36 @@ public class HccMediaStorePlugin extends Plugin {
             o.put("active", active);
             inst.notifyListeners("pip", o);
         }
+    }
+
+    @PluginMethod
+    public void immersive(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        final android.app.Activity act = getActivity();
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Window w = act.getWindow();
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        w.getAttributes().layoutInDisplayCutoutMode = on
+                            ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                            : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                    }
+                    WindowCompat.setDecorFitsSystemWindows(w, !on);
+                    WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(w, w.getDecorView());
+                    if (on) {
+                        c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        c.hide(WindowInsetsCompat.Type.systemBars());
+                    } else {
+                        c.show(WindowInsetsCompat.Type.systemBars());
+                    }
+                } catch (Exception ignored) {
+                    // fall back to the JS status-bar plugin
+                }
+            }
+        });
+        call.resolve();
     }
 
     @PluginMethod

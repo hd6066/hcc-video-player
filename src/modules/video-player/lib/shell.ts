@@ -25,6 +25,11 @@ export async function currentOrientation(): Promise<'landscape' | 'portrait'> {
 export async function setImmersive(on: boolean): Promise<void> {
   if (!native()) return;
   try {
+    const { nativeShell } = await import('./mediastore');
+    await nativeShell.immersive({ on }); // hides status + navigation bars and uses the notch area
+    return;
+  } catch { /* older build without the method: fall back */ }
+  try {
     const { StatusBar } = await import('@capacitor/status-bar');
     if (on) await StatusBar.hide(); else await StatusBar.show();
   } catch { /* plugin missing: ignore */ }

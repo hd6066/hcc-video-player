@@ -66,9 +66,14 @@ function VideoControls() {
   useEffect(() => { void setImmersive(true); return () => { void setImmersive(false); }; }, []);
   useEffect(() => {
     const o = cfg.playback.orientation;
-    if (o !== 'auto') void shellLock(o === 'landscape' ? 'landscape' : 'portrait');
-    return () => { void shellLock('unlock'); };
-  }, [cfg.playback.orientation]);
+    if (o !== 'auto') { void shellLock(o === 'landscape' ? 'landscape' : 'portrait'); return () => { void shellLock('unlock'); }; }
+    // Auto: follow the video, like MX Player. Wide video -> landscape, tall video -> portrait.
+    const v = player.video;
+    const apply = () => { if (isNativePlatform() && v.videoWidth > 0 && st.item?.kind === 'video' && !st.audioOnly) void shellLock(v.videoWidth >= v.videoHeight ? 'landscape' : 'portrait'); };
+    apply();
+    v.addEventListener('loadedmetadata', apply);
+    return () => { v.removeEventListener('loadedmetadata', apply); void shellLock('unlock'); };
+  }, [cfg.playback.orientation, st.vid, st.item?.kind, st.audioOnly]);
 
   const flash = (h: Hud) => { setHud(h); clearTimeout(hudT.current); hudT.current = window.setTimeout(() => setHud(null), 700); };
 
