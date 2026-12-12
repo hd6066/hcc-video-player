@@ -1,3 +1,4 @@
+import { canPlayNative, nativePlayerAvailable, playNative } from '../lib/nativePlay';
 import { enterNativePip, hookPip, nativePipSupported, setAutoPip, usePipActive } from '../lib/nativePip';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -254,6 +255,8 @@ const dist = (m: Map<number, { x: number; y: number }>) => { const [a, b] = [...
 function ErrorView() {
   const st = usePlayer();
   const e = st.error!;
+  const [nativeOk, setNativeOk] = useState(false);
+  useEffect(() => { void nativePlayerAvailable().then(setNativeOk); }, []);
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/90 p-8 text-center">
       <ErrorIcon />
@@ -261,6 +264,7 @@ function ErrorView() {
       <p className="max-w-sm text-sm text-muted">{e.detail}</p>
       <div className="flex gap-2">
         {e.relink && st.item && <button className="btn btn-primary" onClick={async () => { const { relinkFile } = await import('../lib/files'); if (await relinkFile(st.item!)) player.retry(); }}>Locate file</button>}
+        {nativeOk && st.item && canPlayNative(st.item) && <button className="btn btn-primary" onClick={async () => { if (await playNative(st.item!)) back(); }}>Play with native player</button>}
         {e.retry && <button className="btn btn-primary" onClick={() => player.retry()}>Retry</button>}
         <button className="btn btn-ghost" onClick={back}>Back</button>
       </div>

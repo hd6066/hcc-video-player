@@ -13,7 +13,7 @@ export interface Settings {
   playback: {
     defaultSpeed: number; resume: boolean; autoPlayNext: boolean; loop: 'off' | 'one' | 'all'; seekStep: number;
     aspect: AspectMode; orientation: 'auto' | 'landscape' | 'portrait'; fps: number; autoSkipIntro: boolean;
-    perVideo: boolean; controlsTimeout: number; decoder: 'auto' | 'hw' | 'sw'; backgroundAudio: boolean; autoPip: boolean;
+    perVideo: boolean; controlsTimeout: number; decoder: 'auto' | 'hw' | 'sw'; backgroundAudio: boolean; autoPip: boolean; nativeFallback: boolean;
   };
   controls: { frameStep: boolean; ab: boolean; speed: boolean; pip: boolean; aspect: boolean; rotate: boolean; sleep: boolean; cast: boolean; capture: boolean };
   gestures: {
@@ -40,7 +40,7 @@ export const DEFAULTS: Settings = {
   theme: { mode: 'amoled', primary: '#078F70', secondary: '#10B981', surface: '#1C1E23' },
   playback: {
     defaultSpeed: 1, resume: true, autoPlayNext: true, loop: 'off', seekStep: 10, aspect: 'fit', orientation: 'auto',
-    fps: 30, autoSkipIntro: false, perVideo: true, controlsTimeout: 3500, decoder: 'auto', backgroundAudio: true, autoPip: true,
+    fps: 30, autoSkipIntro: false, perVideo: true, controlsTimeout: 3500, decoder: 'auto', backgroundAudio: true, autoPip: true, nativeFallback: true,
   },
   controls: { frameStep: true, ab: true, speed: true, pip: true, aspect: true, rotate: true, sleep: true, cast: true, capture: true },
   gestures: {

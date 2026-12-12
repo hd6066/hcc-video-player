@@ -35,8 +35,10 @@ jobs:
           sed -i 's#<application#<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation "androidx.biometric:biometric:1.1.0"/' android/app/build.gradle
           grep -n "biometric" android/app/build.gradle
+          sed -i '0,/^dependencies {/s//dependencies {\n    implementation "androidx.media3:media3-exoplayer:1.3.1"\n    implementation "androidx.media3:media3-ui:1.3.1"/' android/app/build.gradle
           sed -i 's#<activity#<activity android:supportsPictureInPicture="true" android:resizeableActivity="true"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#</application>#    <service android:name="in.hcc.premiumvideoplayer.HccPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#</application>#    <activity android:name="in.hcc.premiumvideoplayer.NativePlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n    </application>#' android/app/src/main/AndroidManifest.xml
           cat android/app/src/main/AndroidManifest.xml
           grep -n "uses-permission" android/app/src/main/AndroidManifest.xml
           find android -name "*.java" -path "*premiumvideoplayer*"
@@ -44,7 +46,20 @@ jobs:
         run: |
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
           grep -n "versionCode\|versionName" android/app/build.gradle
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Build debug APK (native player is optional)
+        run: |
+          cd android && chmod +x gradlew
+          if ./gradlew assembleDebug --no-daemon > ../build1.log 2>&1; then
+            echo "Built with the native Media3 player."
+          else
+            echo "::warning::Build with the native Media3 player FAILED. First errors follow; retrying without it."
+            grep -E "error:|e: |What went wrong|FAILED" -A4 ../build1.log | head -80
+            rm -f app/src/main/java/in/hcc/premiumvideoplayer/NativePlayerActivity.java
+            sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
+            sed -i '/androidx.media3/d' app/build.gradle
+            ./gradlew assembleDebug --no-daemon
+            echo "native-player: NOT INCLUDED (see warning above)"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: hcc-player-debug-apk

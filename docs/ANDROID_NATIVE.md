@@ -10,3 +10,6 @@ Until it is installed the Decoder screen shows "Not installed" and dependent con
 
 ## Picture-in-Picture and background playback (Phase 6)
 CI adds to AndroidManifest.xml: FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, supportsPictureInPicture on the activity, and the HccPlaybackService declaration. Plugin methods: pipSupported, enterPip, setAutoPip, startBackground, stopBackground; event "pip".
+
+## Native Media3 player (Phase 11)
+NativePlayerActivity.java uses androidx.media3 exoplayer and ui 1.3.1 (added to app/build.gradle by CI). The plugin locates it by class name (nativePlayerAvailable, openNative), so the app still compiles when CI removes it after a failed first build. The build log of the failed attempt is printed in the "Build debug APK" step: look for the warning "Build with the native Media3 player FAILED".

@@ -6,9 +6,11 @@ import { thumbUrl } from '../lib/files';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
 import { player } from '../engine/player';
+import { playNative, shouldUseNative } from '../lib/nativePlay';
 import { nav } from '../lib/router';
 
-export function openMedia(m: MediaItem, queue: string[]) {
+export async function openMedia(m: MediaItem, queue: string[]) {
+  if (await shouldUseNative(m) && (await playNative(m))) return; // MKV/TS/FLV on Android: native Media3 screen
   void player.open(m.key, { queue, mode: 'full' });
   nav('/play');
 }

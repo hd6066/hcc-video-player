@@ -182,6 +182,7 @@ function DecoderSettings() {
         <Row title="Web engine (HTML5 / hls.js / dash.js)" sub="Active in this build" right={<span className="text-green-400">Active</span>} />
         <Row title="Native Android engine (Media3 / ExoPlayer)" sub={native ? 'Plugin detected' : 'Plugin not installed: see docs/ANDROID_NATIVE.md. Needed for MKV/AVI/TS reliability, HW/SW choice, ASS, DTS, headers on MP4.'} right={<span className={native ? 'text-green-400' : 'text-muted'}>{native ? 'Detected' : 'Not installed'}</span>} />
         <Unavailable title="Manual HW / SW decoder" why={WEB_UNAVAILABLE.decoderSelect} />
+        {isNativePlatform() && <ToggleRow title="Native player for MKV, TS, FLV, MPG" sub="Opens these files in a separate Media3/ExoPlayer screen (audio and subtitle track menus, speed). It has its own controls, so no queue, gestures or custom subtitles there. Only for device-scanned files and network links. AVI and WMV are not supported by it either." checked={p.nativeFallback} onChange={(v) => patchSettings({ playback: { nativeFallback: v } })} />}
         <SelectRow title="Decoder preference (stored for native engine)" value={p.decoder} options={[{ v: 'auto', l: 'Auto' }, { v: 'hw', l: 'Hardware' }, { v: 'sw', l: 'Software' }]} onChange={(v) => patchSettings({ playback: { decoder: v } })} />
       </Section>
       <Section title="This device: video decode (MediaCapabilities)">

@@ -17,6 +17,8 @@ interface Plugin {
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
   immersive(o: { on: boolean }): Promise<void>;
+  nativePlayerAvailable(): Promise<{ ok: boolean }>;
+  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
   biometricAvailable(): Promise<{ ok: boolean }>;
   biometricAuth(o: { title: string }): Promise<void>;
   pipSupported(): Promise<{ ok: boolean }>;

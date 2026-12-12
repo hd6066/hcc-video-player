@@ -31,7 +31,7 @@ Android 6+ (PiP needs 8+, notifications permission on 13+). Permissions added by
 Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, AV1, HEVC depend on the device. MKV, AVI, TS, 3GP, MOV are NOT guaranteed: they may fail or play without sound. The app does not advertise a format as playable unless the browser says it can (Decoder screen).
 
 ## Unsupported / Not Implemented
-- Native Media3/ExoPlayer engine (so no guaranteed MKV/AVI/HEVC, no embedded audio/subtitle tracks, no manual hardware/software decoder choice, no 8K/HDR guarantees)
+- A full native engine inside our own controls. Phase 11 adds a separate Media3/ExoPlayer screen only for MKV/TS/FLV/MPG (see Phase 11 in the patch log); AVI and WMV still unsupported, no manual hardware/software decoder choice, no 8K/HDR guarantees
 - Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
 - Real delete/rename/move of device files (library-only, labelled "Remove from library")
 - Chromecast, DLNA/UPnP, external player hand-off, multi-window, floating player outside the app, virtualizer
@@ -48,7 +48,7 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 
 ## Remaining Work
 1. Confirm every "native" item above on a real phone and fix what fails.
-2. Build the native Media3 player plugin (the one item that would fix MKV/AVI/HEVC and embedded tracks).
+2. Confirm the Phase 11 native player on a phone; if it works, consider embedding it behind our own controls instead of a separate screen.
 3. Real device file delete/rename (MediaStore request flow).
 4. Deploy the AI function and test with a real provider.
 5. Connect Study Hub and Smart Quiz through the bridge; cloud sync for teacher content.
@@ -77,3 +77,4 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 - Phase 10: Library list now renders in pages of 60 with scroll loading. 3000 items: 48,077 -> 1,038 DOM nodes at first paint, list visible in 0.3 s, search 0.05 s (headless Chrome, desktop CPU: expect slower on phones).
 - Library: auto-group by name (new). Strips quality tags, brackets, years and episode words, then groups 2+ files of the same kind with the same title, ordered by number (S01E02 is season then episode, Lecture 10 after Lecture 2). Group view has Play all / Continue and Save as playlist; auto-play next follows the group order. Rule-based, so odd names may group wrongly or not at all; turn it off with the Layers button. Verified on web with 7 files and a name-parser test.
 - Library: Group by chooser replaces the single name toggle. Nine modes; every item lands in exactly one bucket (name mode also keeps ungrouped files under "Other files"). Verified on web: all nine modes, opening a group, Android/browser back, bucket logic unit-tested. Watch-status uses saved positions, so private-viewing items count as not watched. Resolution uses the short side, so portrait 1080x1920 counts as 1080p.
+- Phase 11 (native, unverified): optional Media3/ExoPlayer screen (NativePlayerActivity) for MKV, MKA, TS, M2TS, FLV, MPG, VOB. Opens automatically for device-scanned files and network links in those formats (Settings > Decoder toggle), and as a "Play with native player" button on the error screen for any device or network file. It has Media3's own controls (play, seek, speed, audio-track and subtitle-track menus with embedded tracks) and returns the position, so resume and history still work. Limits: separate screen, so no queue/auto-next, none of our gestures or custom subtitles, picked files (stored inside the web storage) cannot be opened natively, HLS/DASH stay on the web engine, AVI/WMV are not supported by ExoPlayer. CI builds with it first; if it does not compile, CI removes the native player (file, manifest entry, dependency), prints the errors, and builds the app without it, so the APK always builds. Not compiled against the Android SDK here and not tested on a device.

@@ -13,6 +13,7 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Rational;
+import androidx.activity.result.ActivityResult;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -29,6 +30,7 @@ import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
@@ -120,6 +122,53 @@ public class HccMediaStorePlugin extends Plugin {
                 }
             }
         });
+    }
+
+    /* ---------- Native Media3 player (optional part of the build; located by name so the app still compiles without it) ---------- */
+    @PluginMethod
+    public void nativePlayerAvailable(PluginCall call) {
+        JSObject o = new JSObject();
+        boolean ok = true;
+        try {
+            Class.forName("in.hcc.premiumvideoplayer.NativePlayerActivity");
+        } catch (Throwable t) {
+            ok = false;
+        }
+        o.put("ok", ok);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openNative(PluginCall call) {
+        try {
+            Class<?> c = Class.forName("in.hcc.premiumvideoplayer.NativePlayerActivity");
+            Intent i = new Intent(getContext(), c);
+            i.putExtra("uri", call.getString("uri", ""));
+            i.putExtra("title", call.getString("title", ""));
+            Double st = call.getDouble("startMs", 0.0);
+            i.putExtra("startMs", st == null ? 0L : st.longValue());
+            JSObject h = call.getObject("headers");
+            i.putExtra("headers", h == null ? "" : h.toString());
+            startActivityForResult(call, i, "nativeResult");
+        } catch (ClassNotFoundException e) {
+            call.reject("The native player is not included in this build.");
+        } catch (Exception e) {
+            call.reject("Could not open the native player: " + e.getMessage());
+        }
+    }
+
+    @ActivityCallback
+    private void nativeResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject o = new JSObject();
+        Intent d = result.getData();
+        if (d != null) {
+            o.put("positionMs", d.getLongExtra("positionMs", 0L));
+            o.put("durationMs", d.getLongExtra("durationMs", 0L));
+            o.put("ended", d.getBooleanExtra("ended", false));
+            o.put("error", d.getStringExtra("error") == null ? "" : d.getStringExtra("error"));
+        }
+        call.resolve(o);
     }
 
     @PluginMethod
