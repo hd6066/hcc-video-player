@@ -1,46 +1,58 @@
 # Implementation Report
 
-## Implemented Features (verified in headless Chrome only)
-- Library import (File System Access / input fallback), thumbnails, Dexie storage
-- Playback: MP4, subtitles (SRT/VTT/ASS text-only, auto-match), speed, HLS stream via Network screen, mini player, audio mode
-- Audio FX chain (EQ, bass, delay, gain) via WebAudio
-- Playlists, queue, favorites, recent, continue watching, folders, duplicates, compare, info
-- Downloads (fetch + Range resume, stored in IndexedDB), offline playback
-- Private folder / app lock (PBKDF2 PIN), encrypted stream credentials (AES-GCM, non-extractable key)
-- Settings, profiles, themes (AMOLED, emerald), backup/restore JSON
-- Crash recovery banner, error boundary, honest "unavailable" labels
-- All 19 routes visited: zero console errors
+Status date: Phase 10 of 10 patched. Everything below marked "web" was verified in headless Chrome only. Everything marked "native" is Android Java code that is built by CI but has NOT been confirmed on a real phone unless the user has said so.
+
+## Implemented Features
+- Library and file management: import (picker), Android device scan of all videos and music (native, MediaStore), thumbnails (cached), folders, search, sort, grid/list, favorites, recent, continue watching, multi-select, rename/move/remove (library only), duplicate detection, hidden folders, private folder, paged list rendering.
+- Playback (web engine): MP4/H.264, WebM, HLS, DASH, speed 0.25x-4x (per video and default), A-B repeat, loops, sleep timer, resume, per-video settings, frame step, double-tap and gesture controls (customisable), aspect/zoom/rotate, brightness, orientation lock (Android: auto follows the video), immersive fullscreen (native).
+- Audio: track selection, delay, equalizer, bass, gain, visualizer, audio-only mode, music library.
+- Subtitles: SRT, VTT, ASS/SSA (text and timing only), external files, auto-match when picked with the video, delay, style, position, language default.
+- Streaming: HTTP/HTTPS, HLS (native HTTP loader on Android so CORS and headers work), DASH (browser CORS rules apply), live, quality selection, network diagnostics, error explanations, reconnect, encrypted stored credentials.
+- Android shell (native): Picture-in-Picture, auto PiP on Home, foreground-service background playback with notification, biometric unlock, immersive mode, in-app update (GitHub releases).
+- Downloads and offline: queue, pause/resume (HTTP Range), history, offline playback, storage cleaner.
+- Security: PIN (PBKDF2), app lock, private folder, private viewing mode, wrong-PIN lockout, optional biometric, encrypted stream credentials.
+- Educational mode: notes, bookmarks, chapters, doubts, quiz with pop-up, formulas, PDF attachments, teacher comments (local), completion and analytics, revision playlist.
+- AI (optional): summary, transcript search, ask, chapters, subtitle translation via a backend function you deploy yourself.
+- Backup/restore of settings and playlists, custom themes, playback profiles.
 
 ## Modified Files
-New standalone project; everything under src/modules/video-player, supabase/functions/video-ai, docs.
+Whole project is new under src/modules/video-player, native/android (copied into android/ by CI), supabase/functions/video-ai, .github/workflows/android.yml, capacitor.config.ts, docs. Per-phase changes are in the Patch log below.
 
 ## New Dependencies
-dexie, dexie-react-hooks, hls.js, dashjs, lucide-react, react 18, @capacitor/core 6. Install with --legacy-peer-deps.
+dexie, dexie-react-hooks, hls.js, dashjs, lucide-react, react 18, @capacitor/core, screen-orientation, status-bar, browser (v6). CI adds androidx.biometric:biometric:1.1.0 to the Android app.
 
 ## Database Changes
-Local Dexie DB `hcc-video-player` only. No Supabase tables.
+Local Dexie DB `hcc-video-player` only (media, positions, perVideo, skips, history, downloads, dlChunks, playlists, bookmarks, notes, quizzes, learning, aiCache and more). No Supabase tables.
 
 ## Android Requirements
-Capacitor 6 project; native HccMedia3 plugin (not included). See ANDROID_NATIVE.md.
+Android 6+ (PiP needs 8+, notifications permission on 13+). Permissions added by CI: READ_MEDIA_VIDEO, READ_MEDIA_AUDIO, READ_EXTERNAL_STORAGE (to API 32), FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, USE_BIOMETRIC. allowMixedContent is on so http:// streams work. See ANDROID_NATIVE.md.
 
-## Supported Formats (web)
-MP4/H.264, WebM (VP8/VP9/AV1 where device allows), HLS, DASH, MP3/AAC/OGG audio. Actual support is device-dependent (see Decoder screen).
+## Supported Formats
+Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, AV1, HEVC depend on the device. MKV, AVI, TS, 3GP, MOV are NOT guaranteed: they may fail or play without sound. The app does not advertise a format as playable unless the browser says it can (Decoder screen).
 
 ## Unsupported / Not Implemented
-- Native Media3 engine, MediaStore auto-scan
-- Guaranteed background audio
-- Biometric unlock
-- Chromecast on WebView, DLNA, external player, multi-window
-- Virtualizer, manual HW/SW decoder selection, speech-to-text, cloud sync
-- Study Hub / Smart Quiz: adapter interface only, NOT connected
-- AI edge function: written, not deployed or tested
-- No screenshot prevention and no DRM bypass are claimed
+- Native Media3/ExoPlayer engine (so no guaranteed MKV/AVI/HEVC, no embedded audio/subtitle tracks, no manual hardware/software decoder choice, no 8K/HDR guarantees)
+- Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
+- Real delete/rename/move of device files (library-only, labelled "Remove from library")
+- Chromecast, DLNA/UPnP, external player hand-off, multi-window, floating player outside the app, virtualizer
+- Speech-to-text, cloud sync, teacher-to-student sharing
+- Study Hub and Smart Quiz: adapter only (integration/hccBridge.ts, quizzes export as hcc-quiz-v1 JSON)
+- Plain MP4 with custom request headers on web; DASH over CORS-blocked hosts
+- Screenshot prevention and DRM bypass: neither provided nor claimed
 
 ## Testing Results
-npm run build passes (one harmless Vite dynamic/static import warning). Headless Chrome end-to-end: import, playback, subtitles, HLS, speed, download, backup export OK. NOT tested on real Android, real devices, or with large libraries.
+- npm run build passes; tsc clean.
+- Headless Chrome (web engine) end-to-end scripts, all with zero console errors: player buttons, library import and selection, playlists (create, reorder, play, rename, copy), duplicates, update check (mock), speed/A-B/sleep/per-video, double-tap and seekbar, subtitle load/delay, HLS via generated stream, native HLS loader unit test (mock), AI backend and panel against a mock provider, educational flow, PIN lockout, 3000-item library.
+- NOT tested on a real Android device by me: device scan, PiP, background service, biometric, immersive mode, orientation follow, native HLS loader, update install. Results from the user's phone are the only evidence for these.
+- Not tested: low-memory conditions, low-end phones, large (multi-GB) files, Chromecast, long background sessions.
 
 ## Remaining Work
-Build native plugin, test on devices, deploy AI function, connect Study Hub/Quiz bridge, performance test on big libraries.
+1. Confirm every "native" item above on a real phone and fix what fails.
+2. Build the native Media3 player plugin (the one item that would fix MKV/AVI/HEVC and embedded tracks).
+3. Real device file delete/rename (MediaStore request flow).
+4. Deploy the AI function and test with a real provider.
+5. Connect Study Hub and Smart Quiz through the bridge; cloud sync for teacher content.
+6. Test on low-end hardware, large files, low-memory kills.
 
 ## Patch log
 - Phase 1: player gesture layer was blocked by the controls overlay (taps/swipes ignored while controls visible; hidden controls still caught taps). Fixed.
@@ -60,3 +72,6 @@ Build native plugin, test on devices, deploy AI function, connect Study Hub/Quiz
 - Fix (user report: video not fitting the screen): with Orientation = Auto the app stayed portrait, so landscape videos showed as a thin strip. On Android, Auto now follows the video (wide -> landscape, tall -> portrait), like MX Player. Fullscreen now also hides the navigation bar and uses the notch area (native WindowInsetsController via the HccMediaStore plugin; the old status-bar-only hide is the fallback). Web unchanged. Needs a real-device check.
 - Phase 9 audit (web, verified as teacher role): notes, bookmarks, revision marks, chapters, doubts, quiz creation, pop-up quiz pausing playback at its timestamp with answer saving, formulas, learning analytics (quiz accuracy, watch time), "Revision" playlist from marked lectures. Fixed: auto-complete now calls the Study Hub hook (onLectureCompleted) like manual complete; short watch times show seconds instead of "0 min".
 - Phase 9 not connected: Study Hub and Smart Quiz are adapter-only (integration/hccBridge.ts; quizzes export as hcc-quiz-v1 JSON). Teacher comments, doubts and analytics stay on this device; teacher-to-student sharing needs cloud sync, which is not built. PDF notes attach as local files and open in the system viewer. Roles are a local setting, not real accounts, so they are not a security boundary.
+- Phase 10: wrong-PIN lockout (5 tries, then 30 s doubling to 15 min; also applies to the remove-PIN prompt). Local to the app UI, so it slows guessing but cannot stop someone who copies app data off the phone.
+- Phase 10: optional biometric unlock on Android (BiometricPrompt via the plugin, androidx.biometric added by CI). PIN always still works. Not compiled against the Android SDK here and not tested on a device.
+- Phase 10: Library list now renders in pages of 60 with scroll loading. 3000 items: 48,077 -> 1,038 DOM nodes at first paint, list visible in 0.3 s, search 0.05 s (headless Chrome, desktop CPU: expect slower on phones).

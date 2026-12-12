@@ -13,6 +13,10 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Rational;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
 import android.view.Window;
 import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
@@ -76,6 +80,46 @@ public class HccMediaStorePlugin extends Plugin {
             o.put("active", active);
             inst.notifyListeners("pip", o);
         }
+    }
+
+    @PluginMethod
+    public void biometricAvailable(PluginCall call) {
+        int r = BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);
+        JSObject o = new JSObject();
+        o.put("ok", r == BiometricManager.BIOMETRIC_SUCCESS);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void biometricAuth(final PluginCall call) {
+        final FragmentActivity act = (FragmentActivity) getActivity();
+        final String title = call.getString("title", "Unlock");
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    BiometricPrompt prompt = new BiometricPrompt(act, ContextCompat.getMainExecutor(act), new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                            call.resolve();
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, CharSequence errString) {
+                            call.reject(String.valueOf(errString));
+                        }
+                    });
+                    BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                        .setTitle(title)
+                        .setNegativeButtonText("Use PIN")
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                        .build();
+                    prompt.authenticate(info);
+                } catch (Exception e) {
+                    call.reject("Biometric prompt failed: " + e.getMessage());
+                }
+            }
+        });
     }
 
     @PluginMethod

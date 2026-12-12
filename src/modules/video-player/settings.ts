@@ -22,7 +22,7 @@ export interface Settings {
   subtitle: { enabled: boolean; lang: string; size: number; color: string; bg: string; bgOpacity: number; outline: boolean; outlineColor: string; bottom: number; font: string };
   audio: { volume: number; boost: number; eqEnabled: boolean; eq: number[]; bass: number; effectsOnStreams: boolean };
   streaming: { bufferSeconds: number; retries: number };
-  security: { pinHash: string; pinSalt: string; appLock: boolean; lockAfterMin: number; privateMode: boolean };
+  security: { pinHash: string; pinSalt: string; appLock: boolean; lockAfterMin: number; privateMode: boolean; biometric: boolean };
   ai: { enabled: boolean; endpoint: string; anonKey: string; accessToken: string; dailyLimit: number; usedDay: string; usedCount: number; lang: 'en' | 'hi' };
   edu: { enabled: boolean; autoCompletePct: number; popQuizzes: boolean };
   admin: {
@@ -49,7 +49,7 @@ export const DEFAULTS: Settings = {
   subtitle: { enabled: true, lang: 'en', size: 22, color: '#FFFFFF', bg: '#000000', bgOpacity: 0.5, outline: true, outlineColor: '#000000', bottom: 12, font: 'system-ui' },
   audio: { volume: 1, boost: 1, eqEnabled: false, eq: [0, 0, 0, 0, 0], bass: 0, effectsOnStreams: false },
   streaming: { bufferSeconds: 30, retries: 4 },
-  security: { pinHash: '', pinSalt: '', appLock: false, lockAfterMin: 1, privateMode: false },
+  security: { pinHash: '', pinSalt: '', appLock: false, lockAfterMin: 1, privateMode: false, biometric: false },
   ai: { enabled: false, endpoint: '', anonKey: '', accessToken: '', dailyLimit: 30, usedDay: '', usedCount: 0, lang: 'en' },
   edu: { enabled: true, autoCompletePct: 90, popQuizzes: true },
   admin: {

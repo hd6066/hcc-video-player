@@ -44,7 +44,25 @@ export interface BrowserProps {
   onToggle: (k: string) => void; onLongPress: (k: string) => void; queue: string[];
 }
 
-export function MediaBrowser({ items, view, selecting, selected, onToggle, onLongPress, queue }: BrowserProps) {
+const PAGE = 60;
+/** Renders a long list in pages: 60 rows first, more as the end sentinel scrolls into view. Keeps big libraries light on low-end phones. */
+function usePaged<T extends { key: string }>(all: T[]) {
+  const [limit, setLimit] = useState(PAGE);
+  const first = all[0]?.key;
+  useEffect(() => setLimit(PAGE), [first]);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = end.current; if (!el || limit >= all.length) return;
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) setLimit((l) => l + PAGE); }, { rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [limit, all.length]);
+  const shown = all.length > limit ? all.slice(0, limit) : all;
+  return { shown, sentinel: all.length > limit ? <div ref={end} className="col-span-full h-8 text-center text-xs text-muted">{limit} of {all.length}</div> : null };
+}
+
+export function MediaBrowser({ items: allItems, view, selecting, selected, onToggle, onLongPress, queue }: BrowserProps) {
+  const { shown: items, sentinel } = usePaged(allItems);
   const pos = usePositions();
   const timer = useRef<number>();
   const longFired = useRef(false);
@@ -75,6 +93,7 @@ export function MediaBrowser({ items, view, selecting, selected, onToggle, onLon
             <div className="p-2.5"><div className="truncate text-xs font-medium">{m.name}</div><div className="mt-0.5 text-[10px] text-muted">{fmtSize(m.size)}{m.height ? ` · ${m.height}p` : ''}</div></div>
           </button>
         ))}
+        {sentinel}
       </div>
     );
   }
@@ -92,6 +111,7 @@ export function MediaBrowser({ items, view, selecting, selected, onToggle, onLon
             : m.favorite ? <Heart size={14} className="fill-secondary text-secondary" /> : <Play size={16} className="text-muted" />}
         </button>
       ))}
+      {sentinel}
     </div>
   );
 }

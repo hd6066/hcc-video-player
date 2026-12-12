@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Empty, Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
 import { patchSettings, useSettings, type Role } from '../settings';
-import { clearPin, hasPin, lockAppNow, verifyPin } from '../lib/security';
+import { biometricAvailable, clearPin, hasPin, lockAppNow, pinFailed, pinLockedForSec, pinSucceeded, verifyPin } from '../lib/security';
+import { isNativePlatform } from '../lib/native';
 import { WEB_UNAVAILABLE } from '../lib/caps';
 import { db } from '../db';
 import { clearThumbCache } from '../lib/files';
@@ -26,6 +27,8 @@ export function SecuritySettings() {
   const s = useSettings().security;
   const [stage, setStage] = useState<'idle' | 'create' | 'change'>('idle');
   const [old, setOld] = useState('');
+  const [bioOk, setBioOk] = useState(false);
+  useEffect(() => { void biometricAvailable().then(setBioOk); }, []);
   return (
     <Protected title="Security">
       <Screen title="Security">
@@ -33,16 +36,18 @@ export function SecuritySettings() {
           <>
             <Section title="PIN">
               <Row title={hasPin() ? 'Change PIN' : 'Create PIN'} sub="One PIN protects the private folder, app lock and these settings. Stored as a salted PBKDF2 hash." onClick={() => setStage('create')} />
-              {hasPin() && <Row title="Remove PIN" sub="Also disables app lock" onClick={async () => { const p = prompt('Enter current PIN to remove it'); if (p && (await verifyPin(p))) { clearPin(); toast('PIN removed'); } else if (p) toast('Wrong PIN'); }} />}
+              {hasPin() && <Row title="Remove PIN" sub="Also disables app lock" onClick={async () => { if (pinLockedForSec() > 0) { toast(`Too many wrong PINs. Wait ${pinLockedForSec()}s.`); return; } const p = prompt('Enter current PIN to remove it'); if (p && (await verifyPin(p))) { pinSucceeded(); clearPin(); toast('PIN removed'); } else if (p) { pinFailed(); toast('Wrong PIN'); } }} />}
               <ToggleRow title="App lock" sub="Ask for PIN on launch and after the app was in background" checked={s.appLock} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { appLock: v } })} />
               <SelectRow title="Lock after background for" value={s.lockAfterMin} options={[0, 1, 5, 15].map((v) => ({ v, l: v ? `${v} min` : 'Immediately' }))} onChange={(v) => patchSettings({ security: { lockAfterMin: v } })} />
               {hasPin() && <Row title="Lock now" onClick={lockAppNow} />}
             </Section>
             <Section title="Privacy">
               <ToggleRow title="Private viewing mode" sub="Do not save history, resume positions or learning data for non-private items" checked={s.privateMode} onChange={(v) => patchSettings({ security: { privateMode: v } })} />
-              <Unavailable title="Biometric unlock" why={WEB_UNAVAILABLE.biometric} />
+              {bioOk
+                ? <ToggleRow title="Biometric unlock" sub="Fingerprint or face instead of typing the PIN. The PIN always still works." checked={s.biometric} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { biometric: v } })} />
+                : <Unavailable title="Biometric unlock" why={isNativePlatform() ? 'No fingerprint or face is enrolled on this phone, or the phone does not support it.' : WEB_UNAVAILABLE.biometric} />}
             </Section>
-            <p className="px-1 text-xs text-muted">Stream credentials are encrypted with a non-extractable key kept in IndexedDB. Screenshot and screen-recording prevention is not available/guaranteed on all devices and is not claimed. Permissions: file access is limited to what you pick; nothing is scanned automatically.</p>
+            <p className="px-1 text-xs text-muted">Stream credentials are encrypted with a non-extractable key kept in IndexedDB. Screenshot and screen-recording prevention is not available/guaranteed on all devices and is not claimed. Permissions: file access is limited to what you pick. On Android the optional device scan reads only videos and music through the media permission (switch it off in Storage).</p>
           </>)}
         <span className="hidden">{old}{void setOld}</span>
       </Screen>

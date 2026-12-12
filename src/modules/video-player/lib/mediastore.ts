@@ -17,6 +17,8 @@ interface Plugin {
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
   immersive(o: { on: boolean }): Promise<void>;
+  biometricAvailable(): Promise<{ ok: boolean }>;
+  biometricAuth(o: { title: string }): Promise<void>;
   pipSupported(): Promise<{ ok: boolean }>;
   setAutoPip(o: { enabled: boolean; w: number; h: number }): Promise<void>;
   enterPip(o: { w: number; h: number }): Promise<void>;
