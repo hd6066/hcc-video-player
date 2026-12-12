@@ -1,3 +1,4 @@
+import type { GroupMode } from './lib/group';
 import { useSyncExternalStore } from 'react';
 import { db } from './db';
 import type { AspectMode } from './types';
@@ -29,7 +30,7 @@ export interface Settings {
     role: Role; storageLimitMB: number;
     features: { ai: boolean; edu: boolean; downloads: boolean; streaming: boolean; privateFolder: boolean; compare: boolean };
   };
-  library: { view: 'grid' | 'list'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean; groupBy: 'name' | 'none' };
+  library: { view: 'grid' | 'list'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean; groupBy: GroupMode };
   profile: ProfileName;
   batterySaver: 'auto' | 'on' | 'off';
   autoResumeDownloads: boolean;

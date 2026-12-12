@@ -1,4 +1,4 @@
-import { groupByName, type Group } from '../lib/group';
+import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play } from 'lucide-react';
@@ -89,7 +89,13 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   }, [raw, kind, lib, folder, search, mode]);
 
   const gKey = route.query.get('g');
-  const split = useMemo(() => (lib.groupBy === 'name' && mode === 'all' && !search ? groupByName(items) : null), [items, lib.groupBy, mode, search]);
+  const posMap = usePositions();
+  const [groupSheet, setGroupSheet] = useState(false);
+  const split = useMemo(() => {
+    if (lib.groupBy === 'none' || mode !== 'all' || search) return null;
+    if (lib.groupBy === 'name') return groupByName(items);
+    return { groups: groupByMode(items, lib.groupBy, posMap), singles: [] as MediaItem[] };
+  }, [items, lib.groupBy, mode, search, posMap]);
   const openGroup: Group | undefined = gKey && split ? split.groups.find((g) => g.key === gKey) : undefined;
   const shown = openGroup ? openGroup.items : split ? split.singles : items;
   const queue = shown.map((m) => m.key);
@@ -107,7 +113,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   ) : (
     <div className="flex gap-1.5">
       <button aria-label="Search" onClick={() => setShowSearch((v) => !v)} className="rounded-full bg-surface p-2"><Search size={18} /></button>
-      {mode === 'all' && <button aria-label={lib.groupBy === 'name' ? 'Turn off grouping by name' : 'Group by name'} onClick={() => { patchSettings({ library: { groupBy: lib.groupBy === 'name' ? 'none' : 'name' } }); if (gKey) nav(route.path); }} className={`rounded-full p-2 ${lib.groupBy === 'name' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
+      {mode === 'all' && <button aria-label="Group by" onClick={() => setGroupSheet(true)} className={`rounded-full p-2 ${lib.groupBy !== 'none' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
       <button aria-label="Sort" onClick={() => setSortOpen(true)} className="rounded-full bg-surface p-2"><ArrowDownUp size={18} /></button>
       <button aria-label="Toggle view" onClick={() => patchSettings({ library: { view: lib.view === 'grid' ? 'list' : 'grid' } })} className="rounded-full bg-surface p-2">{lib.view === 'grid' ? <List size={18} /> : <Grid2X2 size={18} />}</button>
     </div>
@@ -149,6 +155,14 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button aria-label="Remove from library" onClick={async () => { if (confirm(`Remove ${keys.length} item(s) from the library? Your original files on the device are not deleted.`)) { await removeMedia(keys); clear(); } }}><Trash2 size={20} className="text-red-400" /></button>
         </div>)}
 
+      <Sheet open={groupSheet} onClose={() => setGroupSheet(false)} title="Group by">
+        <div className="flex flex-col gap-1.5">{GROUP_MODES.map((g) => (
+          <button key={g.v} onClick={() => { patchSettings({ library: { groupBy: g.v as GroupMode } }); setGroupSheet(false); if (gKey) nav(route.path); }}
+            className={`rounded-xl px-3 py-2.5 text-left ${lib.groupBy === g.v ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface2'}`}>
+            <div className="text-sm font-medium">{g.l}</div><div className="text-xs text-muted">{g.hint}</div>
+          </button>))}
+        </div>
+      </Sheet>
       <Sheet open={sort} onClose={() => setSortOpen(false)} title="Sort by">
         <div className="flex flex-wrap gap-2">{(['name', 'date', 'duration', 'size'] as const).map((s) => <button key={s} className={`chip ${lib.sort === s ? 'chip-on' : ''}`} onClick={() => patchSettings({ library: { sort: s } })}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div>
         <div className="mt-3 flex gap-2">{(['asc', 'desc'] as const).map((d) => <button key={d} className={`chip ${lib.dir === d ? 'chip-on' : ''}`} onClick={() => patchSettings({ library: { dir: d } })}>{d === 'asc' ? 'Ascending' : 'Descending'}</button>)}</div>
@@ -205,7 +219,7 @@ function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (key: string) 
             <Thumb m={g.items[0]} className="h-16 w-28 shrink-0 rounded-xl" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{g.title}</div>
-              <div className="mt-0.5 text-xs text-muted">{g.items.length} {g.items[0].kind === 'audio' ? 'tracks' : 'videos'}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
+              <div className="mt-0.5 text-xs text-muted">{g.items.length} {g.items.every((m) => m.kind === 'audio') ? 'tracks' : g.items.length === 1 ? 'item' : 'items'}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
             </div>
             <FolderIcon size={16} className="text-muted" />
           </button>
@@ -222,7 +236,7 @@ function GroupBar({ g }: { g: Group }) {
   const done = g.items.filter((m) => pos.get(m.key)?.completed).length;
   return (
     <div className="mb-3">
-      <p className="mb-2 text-xs text-muted">{g.items.length} items in order · {done} watched. Auto-play next follows this order.</p>
+      <p className="mb-2 text-xs text-muted">{g.items.length} items · {done} watched. Auto-play next follows the order shown here.</p>
       <div className="flex gap-2">
         <button className="btn btn-primary flex-1" onClick={() => openMedia(next, keys)}><Play size={16} />{done ? 'Continue' : 'Play all'}</button>
         <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>
