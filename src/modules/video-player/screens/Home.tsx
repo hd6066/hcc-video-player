@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap } from 'lucide-react';
+import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
@@ -8,6 +8,7 @@ import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
 import { useSettings } from '../settings';
 import type { MediaItem } from '../types';
+import { fmtSize, fmtTime } from '../lib/util';
 import { autoCheck, type UpdateInfo } from '../lib/update';
 
 function Rail({ title, items, to }: { title: string; items: MediaItem[]; to?: string }) {
@@ -45,6 +46,11 @@ export default function Home() {
   }, [], [] as MediaItem[]);
   const favs = useLiveQuery(() => db.media.where('favorite').equals(1).and((m) => !m.private).limit(12).toArray(), [], [] as MediaItem[]);
   const total = useLiveQuery(() => db.media.where('private').equals(0).count(), [], 0);
+  const added = useLiveQuery(() => db.media.where('private').equals(0).reverse().sortBy('addedAt').then((l) => l.slice(0, 12)), [], [] as MediaItem[]);
+  const stats = useLiveQuery(async () => { const l = await db.media.where('private').equals(0).toArray(); return { v: l.filter((m) => m.kind === 'video').length, a: l.filter((m) => m.kind === 'audio').length, size: l.reduce((t, m) => t + (m.size || 0), 0) }; }, [], { v: 0, a: 0, size: 0 });
+  const pos = usePositions();
+  const resume = cont[0];
+  const rp = resume ? pos.get(resume.key) : undefined;
   const [upd, setUpd] = useState<UpdateInfo | null>(null);
   useEffect(() => { void autoCheck().then(setUpd); }, []);
 
@@ -65,11 +71,23 @@ export default function Home() {
         {cfg.edu.enabled && cfg.admin.features.edu && tile(<GraduationCap />, 'Learning', () => nav('/learning'))}
       </div>
       {upd && <button onClick={() => nav('/settings/update')} className="mb-3 flex w-full items-center justify-between rounded-xl bg-primary/20 px-3 py-2.5 text-left text-sm"><span>New version available (build {upd.build})</span><span className="text-secondary">Update</span></button>}
+      {resume && rp && (
+        <button onClick={() => openMedia(resume, cont.map((x) => x.key))} className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-surface p-2.5 text-left active:scale-[0.99]">
+          <div className="relative w-32 shrink-0"><Thumb m={resume} className="aspect-video rounded-xl" /><span className="absolute inset-0 flex items-center justify-center"><span className="rounded-full bg-black/60 p-2"><Play size={18} /></span></span></div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-secondary">Resume</div>
+            <div className="truncate text-sm font-medium">{resume.name}</div>
+            <div className="text-xs text-muted">{fmtTime(rp.position)}{resume.duration ? ` of ${fmtTime(resume.duration)}` : ''}</div>
+            {resume.duration > 0 && <div className="mt-1.5 h-1 rounded bg-white/10"><div className="h-full rounded bg-secondary" style={{ width: `${Math.min(100, (rp.position / resume.duration) * 100)}%` }} /></div>}
+          </div>
+        </button>)}
+      {total > 0 && <div className="mb-4 flex gap-2 text-xs"><span className="chip">{stats.v} videos</span><span className="chip">{stats.a} songs</span><span className="chip">{fmtSize(stats.size)}</span></div>}
       {prog && <div className="mb-3 rounded-xl bg-surface p-3 text-xs">Importing {prog.done}/{prog.total} · {prog.current}</div>}
       <Rail title="Continue watching" items={cont} to="/continue" />
       <Rail title="Recently played" items={recent} to="/recent" />
       <Rail title="Favorites" items={favs} to="/favorites" />
-      {!cont.length && !recent.length && !favs.length && (
+      <Rail title="Recently added" items={added} to="/videos" />
+      {!cont.length && !recent.length && !favs.length && !added.length && (
         <Empty icon={<PlayCircle size={48} />} text={total ? 'Pick something from your library to start watching.' : 'Add videos or a folder to build your library. Files stay on your device.'}
           action={<button className="btn btn-primary" onClick={() => nav('/videos')}><Clock size={16} />Open library</button>} />)}
     </Screen>

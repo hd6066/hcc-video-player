@@ -6,7 +6,8 @@ import { biometricAvailable, clearPin, hasPin, lockAppNow, pinFailed, pinLockedF
 import { isNativePlatform } from '../lib/native';
 import { WEB_UNAVAILABLE } from '../lib/caps';
 import { db } from '../db';
-import { clearThumbCache } from '../lib/files';
+import { clearThumbCache, removeMedia } from '../lib/files';
+import type { MediaItem } from '../types';
 import { exportBackup, restoreBackup } from '../lib/backup';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
@@ -63,7 +64,9 @@ export function StorageScreen() {
   const cfg = useSettings();
   const [mediaStoreOn, setMediaStoreOn] = useState(false);
   useEffect(() => { void mediaStoreAvailable().then(setMediaStoreOn); }, []);
+  const [big, setBig] = useState<MediaItem[]>([]);
   const refresh = async () => {
+    setBig((await db.media.where('private').equals(0).toArray()).sort((a, b) => b.size - a.size).slice(0, 8));
     setEst((await navigator.storage?.estimate?.()) ?? null);
     setMine(await usedBytes());
     const [media, history, thumbs, chunks, dls] = await Promise.all([db.media.count(), db.history.count(), db.media.filter((m) => !!m.thumb).count(), db.dlChunks.toArray(), db.downloads.toArray()]);
@@ -81,10 +84,15 @@ export function StorageScreen() {
         <Row title="Persistent storage" sub="Stops the browser clearing data under pressure" right={persisted ? <span className="text-green-400">Granted</span> : <button className="chip" onClick={async () => { setPersisted(await navigator.storage.persist()); }}>Request</button>} />
       </Section>
       {mediaStoreOn && <Section title="Device library"><ToggleRow title="Auto-scan device media on launch" sub="Adds new videos and music from your phone (needs media permission)" checked={cfg.library.autoScan} onChange={(v) => patchSettings({ library: { autoScan: v } })} /></Section>}
+      <Section title="Largest in your library">
+        {big.length === 0 ? <Row title="Nothing yet" sub="Add videos to see which ones take the most space" /> : big.map((m) => (
+          <Row key={m.key} title={m.name} sub={`${fmtSize(m.size)}${m.key.startsWith('ms:') ? ' · on your phone' : ''}`}
+            right={<button className="chip text-red-400" onClick={async () => { if (confirm(`Remove "${m.name}" from the library? The file itself is not deleted${m.key.startsWith('ms:') ? ' (use Videos > select > Delete from phone to free space)' : ' unless it was copied into app storage'}.`)) { await removeMedia([m.key]); void refresh(); } }}>Remove</button>} />))}
+      </Section>
       <Section title="Cleaner">
         <Row title="Clear thumbnail cache" sub={`${counts.thumbs} thumbnails; they regenerate when files are re-added`} onClick={async () => { await db.media.toCollection().modify((m) => { delete m.thumb; }); clearThumbCache(); toast('Thumbnails cleared'); void refresh(); }} />
         <Row title="Clear playback history" sub={`${counts.history} entries`} onClick={async () => { if (confirm('Clear history (resume positions are kept)?')) { await db.history.clear(); void refresh(); } }} />
-        <Row title="Clear resume positions" onClick={async () => { await db.positions.clear(); toast('Resume positions cleared'); }} />
+        <Row title="Clear resume positions" sub="Every video will start from the beginning" onClick={async () => { if (confirm('Clear all resume positions? Videos will start from the beginning.')) { await db.positions.clear(); toast('Resume positions cleared'); } }} />
         <Row title="Remove orphan download chunks" sub={`${counts.orphan} chunks`} onClick={async () => { const dls = await db.downloads.toArray(); const live = new Set(dls.filter((d) => d.status !== 'done').map((d) => d.id!)); await db.dlChunks.filter((c) => !live.has(c.dl)).delete(); toast('Cleaned'); void refresh(); }} />
         <Row title="Clear AI cache" onClick={async () => { await db.aiCache.clear(); toast('AI cache cleared'); }} />
       </Section>
