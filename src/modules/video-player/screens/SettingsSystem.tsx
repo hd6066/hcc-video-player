@@ -13,7 +13,7 @@ import { toast } from '../lib/toast';
 import { aiPing } from '../lib/ai';
 import { pickFilesInput } from '../lib/files';
 import { mediaStoreAvailable } from '../lib/mediastore';
-import { APP_BUILD, cachedUpdate, checkUpdate, openUpdate, type UpdateInfo } from '../lib/update';
+import { APP_BUILD, cachedUpdate, checkUpdate, installUpdate, type UpdateInfo } from '../lib/update';
 import { usedBytes } from '../lib/downloads';
 
 /** PIN gate for protected settings: only shown when a PIN exists. */
@@ -153,10 +153,21 @@ export function UpdateScreen() {
   const [info, setInfo] = useState<UpdateInfo | null>(cachedUpdate());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [pct, setPct] = useState<number | null>(null);
+  const [msg, setMsg] = useState('');
   const check = async () => {
     setBusy(true); setErr('');
     try { setInfo(await checkUpdate()); } catch (e) { setErr((e as Error).message); }
     setBusy(false);
+  };
+  const install = async () => {
+    setErr(''); setMsg(''); setPct(0);
+    try {
+      const r = await installUpdate(info!.apkUrl!, setPct);
+      if (r === 'need-permission') setMsg('Allow "Install unknown apps" for this app in the settings screen that just opened, press Back, then tap Download & install again.');
+      else if (r === 'installing') setMsg('Download complete. Confirm the install in the Android dialog.');
+    } catch (e) { setErr((e as Error).message ?? String(e)); }
+    setPct(null);
   };
   const newer = info && info.build > APP_BUILD && info.apkUrl;
   return (
@@ -170,8 +181,9 @@ export function UpdateScreen() {
         <div className="rounded-2xl bg-surface p-4">
           <div className="font-medium">New version available: build {info.build}</div>
           {info.notes && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{info.notes}</p>}
-          <button className="btn btn-primary mt-3 w-full" onClick={() => openUpdate(info.apkUrl!)}>Download &amp; install</button>
-          <p className="mt-2 text-xs text-muted">The APK opens in your browser. After it downloads, tap it to install over the current app (your library and settings stay). If asked, allow “Install unknown apps” for the browser.</p>
+          <button className="btn btn-primary mt-3 w-full" disabled={pct !== null} onClick={install}>{pct === null ? 'Download & install' : pct < 0 ? 'Downloading…' : `Downloading ${pct}%`}</button>
+          {msg && <p className="mt-2 text-xs text-secondary">{msg}</p>}
+          <p className="mt-2 text-xs text-muted">The update downloads inside the app and Android asks you to confirm the install; your library and settings stay. Android asks for the “Install unknown apps” permission once.</p>
         </div>
       ) : <p className="px-1 text-sm text-muted">You are on the latest build.</p>)}
     </Screen>

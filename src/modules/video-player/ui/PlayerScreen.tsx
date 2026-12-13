@@ -4,14 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
   Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, SkipBack, SkipForward, Sparkles,
-  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan,
+  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity,
 } from 'lucide-react';
 import { player, useClock, usePlayer } from '../engine/player';
 import { useSettings } from '../settings';
 import { detectCaps } from '../lib/caps';
 import { clamp, download, fmtTime } from '../lib/util';
 import { toast } from '../lib/toast';
-import { back } from '../lib/router';
+import { back, nav } from '../lib/router';
 import { Seekbar } from './Seekbar';
 import { PlayerSheets, type SheetId } from './PlayerSheets';
 import { QuizPopup } from './EduPanel';
@@ -176,6 +176,41 @@ function VideoControls() {
 
   if (st.error) return <ErrorView />;
 
+
+  const tile = (label: string, icon: React.ReactNode, fn: () => void, on = false, keep = false) => ({ label, icon, on, fn: () => { if (!keep) setSheet(null); fn(); } });
+  const open = (id: SheetId) => () => setSheet(id);
+  const allTiles = [
+    C.speed && tile(`Speed ${st.speed}x`, <Gauge size={20} />, open('speed')),
+    C.ab && tile(st.abA == null ? 'A-B repeat' : st.abB == null ? 'Set B point' : 'Clear A-B', <Repeat size={20} />, () => player.setAB(), st.abA != null, true),
+    tile(`Loop: ${st.loop}`, loopIcon, () => { player.cycleLoop(); toast(`Loop: ${nextLoop(st.loop)}`); }, st.loop !== 'off', true),
+    tile('Audio tracks', <Headphones size={20} />, open('audio')),
+    tile('Subtitles', <Subtitles size={20} />, open('subs'), !!st.subId),
+    st.levels.length > 0 && tile('Quality', <Layers size={20} />, open('quality')),
+    C.aspect && tile('Aspect & zoom', <Scan size={20} />, open('aspect')),
+    C.rotate && tile('Rotate video', <RotateCw size={20} />, () => player.rotate(), st.rotation !== 0, true),
+    C.frameStep && tile('Frame back', <ChevronLeft size={20} />, () => player.stepFrame(-1), false, true),
+    C.frameStep && tile('Frame forward', <ChevronRight size={20} />, () => player.stepFrame(1), false, true),
+    C.sleep && tile('Sleep timer', <Timer size={20} />, open('sleep'), !!st.sleepAt || st.sleepEnd),
+    C.capture && tile('Capture frame', <Camera size={20} />, capture),
+    tile('Queue', <ListVideo size={20} />, open('queue')),
+    C.cast && caps.remotePlayback && tile('Cast', <Cast size={20} />, cast),
+    C.pip && (caps.pip || nativePip) && tile('Picture in picture', <PictureInPicture2 size={20} />, pip),
+    tile('Lock screen', <Lock size={20} />, () => { player.setLocked(true); setShow(false); }),
+    tile('Orientation lock', <ScreenShare size={20} />, lockOrientation),
+    tile(fs ? 'Exit fullscreen' : 'Fullscreen', fs ? <Minimize size={20} /> : <Maximize size={20} />, toggleFs, fs),
+    tile('Audio only', <Headphones size={20} />, () => player.setAudioOnly(true)),
+    cfg.edu.enabled && cfg.admin.features.edu && tile('Educational tools', <GraduationCap size={20} />, open('edu')),
+    aiAvailable() && tile('AI tools', <Sparkles size={20} />, open('ai')),
+    tile('Video info', <Info size={20} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
+    tile('Stats, go to time, intro', <Activity size={20} />, open('more')),
+  ].filter(Boolean) as { label: string; icon: React.ReactNode; on: boolean; fn: () => void }[];
+  const allGrid = (
+    <div className="grid grid-cols-3 gap-2">
+      {allTiles.map((t) => (
+        <button key={t.label} onClick={t.fn} className={`flex flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-3 text-center text-[11px] leading-tight ${t.on ? 'bg-primary/30 text-secondary' : 'bg-white/5'}`}>{t.icon}<span>{t.label}</span></button>
+      ))}
+    </div>
+  );
   return (
     <div className="fixed inset-0 z-50 select-none text-white">
       <div className="absolute inset-0 touch-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
@@ -201,7 +236,7 @@ function VideoControls() {
             {st.levels.length > 0 && <button className="chip" onClick={() => setSheet('quality')}><Layers size={14} />{st.level < 0 ? 'Auto' : st.levels[st.level]?.label}</button>}
             {C.cast && caps.remotePlayback && <button aria-label="Cast" onClick={cast} className={ic(false)}><Cast size={18} /></button>}
             {C.pip && (caps.pip || nativePip) && <button aria-label="Picture in picture" onClick={pip} className={ic(false)}><PictureInPicture2 size={18} /></button>}
-            <button aria-label="More" onClick={() => setSheet('more')} className={ic(false)}><MoreVertical size={18} /></button>
+            <button aria-label="More" onClick={() => setSheet('all')} className={ic(false)}><MoreVertical size={18} /></button>
           </div>
 
           {/* center */}
@@ -221,6 +256,7 @@ function VideoControls() {
             <div className="flex items-center gap-3 text-xs"><span className="w-12 tabular-nums">{fmtTime(time)}</span>
               <Seekbar onScrub={(s) => { scrub.current = s; }} /><span className="w-12 text-right tabular-nums">{st.live ? 'LIVE' : fmtTime(duration)}</span></div>
             <div className="mt-1 flex items-center gap-2 overflow-x-auto pb-1">
+              <button aria-label="All options" onClick={() => setSheet('all')} className={ic(false)}><MoreVertical size={18} /></button>
               <button aria-label="Lock screen" onClick={() => { player.setLocked(true); setShow(false); }} className={ic(false)}><Lock size={18} /></button>
               {C.speed && <button onClick={() => setSheet('speed')} className="chip shrink-0"><Gauge size={14} />{st.speed}x</button>}
               {C.ab && <button onClick={() => player.setAB()} className={`chip shrink-0 ${st.abA != null ? 'chip-on' : ''}`}>{st.abA == null ? 'A-B' : st.abB == null ? 'A→?' : 'A↔B'}</button>}
@@ -244,7 +280,7 @@ function VideoControls() {
         </div>
       )}
       <QuizPopup />
-      <PlayerSheets sheet={sheet} setSheet={setSheet} />
+      <PlayerSheets sheet={sheet} setSheet={setSheet} all={allGrid} />
     </div>
   );
 }

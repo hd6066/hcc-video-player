@@ -15,9 +15,9 @@ import { EduPanel } from './EduPanel';
 import { AIPanel } from './AIPanel';
 import type { AspectMode } from '../types';
 
-export type SheetId = null | 'speed' | 'audio' | 'subs' | 'quality' | 'sleep' | 'queue' | 'aspect' | 'more' | 'edu' | 'ai';
+export type SheetId = null | 'speed' | 'audio' | 'subs' | 'quality' | 'sleep' | 'queue' | 'aspect' | 'more' | 'all' | 'edu' | 'ai';
 
-export function PlayerSheets({ sheet, setSheet }: { sheet: SheetId; setSheet: (s: SheetId) => void }) {
+export function PlayerSheets({ sheet, setSheet, all }: { sheet: SheetId; setSheet: (s: SheetId) => void; all?: React.ReactNode }) {
   const close = () => setSheet(null);
   return (
     <>
@@ -28,6 +28,7 @@ export function PlayerSheets({ sheet, setSheet }: { sheet: SheetId; setSheet: (s
       <Sheet open={sheet === 'sleep'} onClose={close} title="Sleep timer"><SleepSheet onPick={close} /></Sheet>
       <Sheet open={sheet === 'queue'} onClose={close} title="Playback queue"><QueueSheet /></Sheet>
       <Sheet open={sheet === 'aspect'} onClose={close} title="Aspect ratio & zoom"><AspectSheet /></Sheet>
+      <Sheet open={sheet === 'all'} onClose={close} title="All options" tall>{all}</Sheet>
       <Sheet open={sheet === 'more'} onClose={close} title="More" tall><MoreSheet close={close} /></Sheet>
       <Sheet open={sheet === 'edu'} onClose={close} title="Educational tools" tall><EduPanel /></Sheet>
       <Sheet open={sheet === 'ai'} onClose={close} title="AI tools" tall><AIPanel /></Sheet>

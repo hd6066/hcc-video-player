@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { nativeShell } from './mediastore';
 
 /** In-app update: checks the latest GitHub Release of the project and hands the APK to the system browser/installer. */
 export const REPO = 'hd6066/hcc-video-player';
@@ -33,4 +34,21 @@ export async function autoCheck(): Promise<UpdateInfo | null> {
 export async function openUpdate(url: string): Promise<void> {
   if (Capacitor.isNativePlatform()) { const { Browser } = await import('@capacitor/browser'); await Browser.open({ url }); }
   else window.open(url, '_blank');
+}
+
+export type InstallStep = 'need-permission' | 'installing' | 'browser';
+/**
+ * Native: asks Android for "install unknown apps" permission if needed, downloads the APK inside the app (with progress)
+ * and opens the system installer. Falls back to the browser when the native updater is not in this build.
+ */
+export async function installUpdate(url: string, onProgress: (pct: number) => void): Promise<InstallStep> {
+  if (!Capacitor.isNativePlatform()) { await openUpdate(url); return 'browser'; }
+  try {
+    if (!(await nativeShell.canInstallApk()).ok) { await nativeShell.openInstallSettings(); return 'need-permission'; }
+  } catch { await openUpdate(url); return 'browser'; } // older build without the native updater
+  const h = await nativeShell.addListener('updateProgress', (e) => onProgress(e.total > 0 ? Math.round((e.done / e.total) * 100) : -1));
+  try { await nativeShell.downloadApk({ url }); } finally { void h.remove(); }
+  onProgress(100);
+  await nativeShell.installApk();
+  return 'installing';
 }

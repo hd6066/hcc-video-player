@@ -39,6 +39,12 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import org.json.JSONException;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import androidx.core.content.FileProvider;
 
 /** Lists the device's videos and music from MediaStore (only after the user grants the media permission). */
 @CapacitorPlugin(
@@ -84,6 +90,96 @@ public class HccMediaStorePlugin extends Plugin {
             JSObject o = new JSObject();
             o.put("active", active);
             inst.notifyListeners("pip", o);
+        }
+    }
+
+    // ---- In-app update: download the release APK, then hand it to the system installer ----
+    private File updateFile() {
+        File dir = new File(getContext().getCacheDir(), "update");
+        dir.mkdirs();
+        return new File(dir, "hcc-update.apk");
+    }
+
+    @PluginMethod
+    public void canInstallApk(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("ok", Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openInstallSettings(PluginCall call) {
+        Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void downloadApk(final PluginCall call) {
+        final String url = call.getString("url");
+        if (url == null || !url.startsWith("https://")) { call.reject("Invalid URL"); return; }
+        final HccMediaStorePlugin self = this;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setInstanceFollowRedirects(true);
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(30000);
+                    int code = c.getResponseCode();
+                    if (code != 200) { call.reject("Download failed: HTTP " + code); return; }
+                    long total = c.getContentLengthLong();
+                    File tmp = new File(updateFile().getPath() + ".part");
+                    InputStream in = c.getInputStream();
+                    FileOutputStream out = new FileOutputStream(tmp);
+                    byte[] buf = new byte[65536];
+                    long done = 0, last = 0;
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        long now = System.currentTimeMillis();
+                        if (now - last > 300) {
+                            last = now;
+                            JSObject o = new JSObject();
+                            o.put("done", done);
+                            o.put("total", total);
+                            self.notifyListeners("updateProgress", o);
+                        }
+                    }
+                    out.close();
+                    in.close();
+                    File dst = updateFile();
+                    if (dst.exists()) dst.delete();
+                    if (!tmp.renameTo(dst)) { call.reject("Could not save the APK"); return; }
+                    JSObject r = new JSObject();
+                    r.put("size", dst.length());
+                    call.resolve(r);
+                } catch (Exception e) {
+                    call.reject("Download failed: " + e.getMessage());
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        File f = updateFile();
+        if (!f.exists()) { call.reject("No downloaded update found"); return; }
+        try {
+            Uri u = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".hccupdate", f);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(u, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not start the installer: " + e.getMessage());
         }
     }
 

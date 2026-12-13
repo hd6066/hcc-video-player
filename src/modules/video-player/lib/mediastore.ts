@@ -20,6 +20,10 @@ interface Plugin {
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
+  canInstallApk(): Promise<{ ok: boolean }>;
+  openInstallSettings(): Promise<void>;
+  downloadApk(o: { url: string }): Promise<{ size: number }>;
+  installApk(): Promise<void>;
   biometricAvailable(): Promise<{ ok: boolean }>;
   biometricAuth(o: { title: string }): Promise<void>;
   pipSupported(): Promise<{ ok: boolean }>;
@@ -28,6 +32,7 @@ interface Plugin {
   startBackground(o: { title: string }): Promise<void>;
   stopBackground(): Promise<void>;
   addListener(ev: 'pip', cb: (e: { active: boolean }) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(ev: 'updateProgress', cb: (e: { done: number; total: number }) => void): Promise<{ remove(): Promise<void> }>;
 }
 const P = registerPlugin<Plugin>('HccMediaStore');
 export const nativeShell = P;
