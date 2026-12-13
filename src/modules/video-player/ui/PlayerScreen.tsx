@@ -6,12 +6,15 @@ import {
   Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, SkipBack, SkipForward, Sparkles,
   Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity,
 } from 'lucide-react';
+import type { AspectMode } from '../types';
 import { player, useClock, usePlayer } from '../engine/player';
 import { useSettings } from '../settings';
 import { detectCaps } from '../lib/caps';
 import { clamp, download, fmtTime } from '../lib/util';
 import { toast } from '../lib/toast';
 import { back, nav } from '../lib/router';
+import { getSysBrightness, getSysVolume, levelsNative, resetSysBrightness, setSysBrightness, setSysVolume } from '../lib/nativeLevel';
+import { SliderRow } from './ui';
 import { Seekbar } from './Seekbar';
 import { PlayerSheets, type SheetId } from './PlayerSheets';
 import { QuizPopup } from './EduPanel';
@@ -64,7 +67,7 @@ function VideoControls() {
     document.addEventListener('fullscreenchange', f);
     return () => document.removeEventListener('fullscreenchange', f);
   }, []);
-  useEffect(() => { void setImmersive(true); return () => { void setImmersive(false); }; }, []);
+  useEffect(() => { void setImmersive(true); return () => { void setImmersive(false); void resetSysBrightness(); }; }, []);
   useEffect(() => {
     const o = cfg.playback.orientation;
     if (o !== 'auto') { void shellLock(o === 'landscape' ? 'landscape' : 'portrait'); return () => { void shellLock('unlock'); }; }
@@ -87,8 +90,14 @@ function VideoControls() {
 
   const doAction = (a: string, delta: number, rect: DOMRect) => {
     const s = g.sensitivity;
-    if (a === 'brightness') { player.setBrightness(gs.current!.b0 - (delta / rect.height) * 1.4 * s); flash({ text: `${Math.round(player.getState().brightness * 100)}%`, icon: 'sun' }); }
-    else if (a === 'volume') { player.setVolume(gs.current!.v0 - (delta / rect.height) * 1.4 * s); flash({ text: `${Math.round(player.video.volume * 100)}%`, icon: 'vol' }); }
+    const k = (delta / rect.height) * 1.4 * s;
+    if (a === 'brightness') {
+      if (levelsNative()) { const nb = clamp(gs.current!.b0 - k, 0.02, 1); void setSysBrightness(nb); flash({ text: `${Math.round(nb * 100)}%`, icon: 'sun' }); }
+      else { player.setBrightness(gs.current!.b0 - k); flash({ text: `${Math.round(player.getState().brightness * 100)}%`, icon: 'sun' }); }
+    } else if (a === 'volume') {
+      if (levelsNative()) { const nv = clamp(gs.current!.v0 - k, 0, 1); void setSysVolume(nv); flash({ text: `${Math.round(nv * 100)}%`, icon: 'vol' }); }
+      else { player.setVolume(gs.current!.v0 - k); flash({ text: `${Math.round(player.video.volume * 100)}%`, icon: 'vol' }); }
+    }
   };
 
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -98,7 +107,12 @@ function VideoControls() {
     e.currentTarget.setPointerCapture(e.pointerId);
     const rx = (e.clientX - rect.left) / rect.width;
     const pd = ptrs.current.size === 2 ? dist(ptrs.current) : 0;
-    gs.current = { x: e.clientX, y: e.clientY, zone: rx < 0.33 ? 'l' : rx > 0.67 ? 'r' : 'c', axis: null, b0: st.brightness, v0: player.video.volume, moved: false, seekTo: player.video.currentTime, pd, z0: st.zoom };
+    const fresh: NonNullable<typeof gs.current> = { x: e.clientX, y: e.clientY, zone: (rx < 0.33 ? 'l' : rx > 0.67 ? 'r' : 'c') as 'l' | 'c' | 'r', axis: null, b0: st.brightness, v0: player.video.volume, moved: false, seekTo: player.video.currentTime, pd, z0: st.zoom };
+    gs.current = fresh;
+    if (levelsNative()) {
+      void getSysVolume().then((v) => { if (v != null && gs.current === fresh) fresh.v0 = v; });
+      void getSysBrightness().then((b) => { if (b != null && gs.current === fresh) fresh.b0 = b; });
+    }
   };
   const move = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = gs.current; if (!s || st.locked) return;
@@ -204,11 +218,17 @@ function VideoControls() {
     tile('Video info', <Info size={20} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
     tile('Stats, go to time, intro', <Activity size={20} />, open('more')),
   ].filter(Boolean) as { label: string; icon: React.ReactNode; on: boolean; fn: () => void }[];
+  const aspects: [AspectMode, string][] = [['fit', 'Fit'], ['fill', 'Fill'], ['stretch', 'Stretch'], ['zoom', 'Zoom'], ['16:9', '16:9'], ['4:3', '4:3']];
   const allGrid = (
-    <div className="grid grid-cols-3 gap-2">
+    <div>
+      <LevelSliders />
+      <div className="mb-1 px-1 text-xs font-semibold uppercase text-muted">Screen fit</div>
+      <div className="mb-4 flex flex-wrap gap-2">{aspects.map(([m, l]) => <button key={m} onClick={() => player.setAspect(m)} className={`chip ${st.aspect === m ? 'chip-on' : ''}`}>{l}</button>)}</div>
+      <div className="grid grid-cols-3 gap-2">
       {allTiles.map((t) => (
         <button key={t.label} onClick={t.fn} className={`flex flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-3 text-center text-[11px] leading-tight ${t.on ? 'bg-primary/30 text-secondary' : 'bg-white/5'}`}>{t.icon}<span>{t.label}</span></button>
       ))}
+      </div>
     </div>
   );
   return (
@@ -229,7 +249,7 @@ function VideoControls() {
       ) : (
         <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-[opacity,visibility] duration-200 ${dim}`} onPointerDown={bump}>
           {/* top */}
-          <div className="safe-t pointer-events-auto flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent p-3 pb-8">
+          <div className="pointer-events-auto flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent pb-8" style={{ paddingTop: 'max(env(safe-area-inset-top), 14px)', paddingLeft: 'max(env(safe-area-inset-left), 12px)', paddingRight: 'max(env(safe-area-inset-right), 12px)' }}>
             <button aria-label="Back" onClick={back} className="rounded-full bg-white/10 p-2"><ArrowLeft size={20} /></button>
             <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{st.item?.name}</div>
               <div className="text-[11px] text-white/60">{st.srcType === 'hls' ? 'HLS stream' : st.srcType === 'dash' ? 'DASH stream' : st.item?.height ? `${st.item.width}×${st.item.height}` : ''}</div></div>
@@ -249,21 +269,21 @@ function VideoControls() {
           </div>
 
           {/* bottom */}
-          <div className="safe-b pointer-events-auto bg-gradient-to-t from-black/85 to-transparent px-3 pb-3 pt-10">
+          <div className="pointer-events-auto bg-gradient-to-t from-black/85 to-transparent pt-10" style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 12px)', paddingLeft: 'max(env(safe-area-inset-left), 12px)', paddingRight: 'max(env(safe-area-inset-right), 12px)' }}>
             {st.introS != null && st.introE != null && time >= st.introS && time < st.introE - 1 && (
               <button onClick={() => player.seek(st.introE!)} className="mb-2 ml-auto block rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black">Skip Intro</button>
             )}
             <div className="flex items-center gap-3 text-xs"><span className="w-12 tabular-nums">{fmtTime(time)}</span>
               <Seekbar onScrub={(s) => { scrub.current = s; }} /><span className="w-12 text-right tabular-nums">{st.live ? 'LIVE' : fmtTime(duration)}</span></div>
             <div className="mt-1 flex items-center gap-2 overflow-x-auto pb-1">
-              <button aria-label="All options" onClick={() => setSheet('all')} className={ic(false)}><MoreVertical size={18} /></button>
+              <button aria-label="All options" onClick={() => setSheet('all')} className="chip shrink-0"><MoreVertical size={16} />More</button>
               <button aria-label="Lock screen" onClick={() => { player.setLocked(true); setShow(false); }} className={ic(false)}><Lock size={18} /></button>
+              {C.aspect && <button aria-label="Aspect ratio" onClick={() => setSheet('aspect')} className="chip shrink-0"><Scan size={14} />{ASPECT_LABEL[st.aspect] ?? st.aspect}</button>}
               {C.speed && <button onClick={() => setSheet('speed')} className="chip shrink-0"><Gauge size={14} />{st.speed}x</button>}
               {C.ab && <button onClick={() => player.setAB()} className={`chip shrink-0 ${st.abA != null ? 'chip-on' : ''}`}>{st.abA == null ? 'A-B' : st.abB == null ? 'A→?' : 'A↔B'}</button>}
               <button aria-label="Loop mode" onClick={() => { player.cycleLoop(); toast(`Loop: ${nextLoop(st.loop)}`); }} className={ic(st.loop !== 'off')}>{loopIcon}</button>
               <button aria-label="Audio" onClick={() => setSheet('audio')} className={ic(false)}><Headphones size={18} /></button>
               <button aria-label="Subtitles" onClick={() => setSheet('subs')} className={ic(!!st.subId)}><Subtitles size={18} /></button>
-              {C.aspect && <button aria-label="Aspect ratio" onClick={() => setSheet('aspect')} className={ic(false)}><Scan size={18} /></button>}
               {C.rotate && <button aria-label="Rotate video" onClick={() => player.rotate()} className={ic(st.rotation !== 0)}><RotateCw size={18} /></button>}
               {C.frameStep && <>
                 <button aria-label="Previous frame" onClick={() => player.stepFrame(-1)} className={ic(false)}><ChevronLeft size={18} /></button>
@@ -281,6 +301,24 @@ function VideoControls() {
       )}
       <QuizPopup />
       <PlayerSheets sheet={sheet} setSheet={setSheet} all={allGrid} />
+    </div>
+  );
+}
+
+const ASPECT_LABEL: Record<string, string> = { fit: 'Fit', fill: 'Fill', stretch: 'Stretch', zoom: 'Zoom', '16:9': '16:9', '4:3': '4:3' };
+
+/** Volume and brightness sliders: real system values on Android, in-player values on the web. */
+function LevelSliders() {
+  const st = usePlayer();
+  const [vol, setVol] = useState(() => player.video.volume);
+  const [br, setBr] = useState(() => st.brightness);
+  const native = levelsNative();
+  useEffect(() => { void getSysVolume().then((v) => { if (v != null) setVol(v); }); void getSysBrightness().then((b) => { if (b != null) setBr(b); }); }, []);
+  return (
+    <div className="mb-3">
+      <SliderRow title="Volume" value={vol} min={0} max={1} step={0.02} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => { setVol(v); if (native) void setSysVolume(v); else player.setVolume(v); }} />
+      <SliderRow title="Brightness" value={br} min={0.05} max={native ? 1 : 1.6} step={0.02} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => { setBr(v); if (native) void setSysBrightness(v); else player.setBrightness(v); }} />
+      <p className="px-4 text-xs text-muted">{native ? 'Changes the phone\'s real volume and screen brightness.' : 'Web: volume of the player; brightness dims the video only.'}</p>
     </div>
   );
 }

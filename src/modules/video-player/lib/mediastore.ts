@@ -20,6 +20,10 @@ interface Plugin {
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
+  getVolume(): Promise<{ value: number }>;
+  setVolume(o: { value: number }): Promise<void>;
+  getBrightness(): Promise<{ value: number }>;
+  setBrightness(o: { value: number }): Promise<void>;
   canInstallApk(): Promise<{ ok: boolean }>;
   openInstallSettings(): Promise<void>;
   downloadApk(o: { url: string }): Promise<{ size: number }>;

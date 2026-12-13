@@ -183,6 +183,60 @@ public class HccMediaStorePlugin extends Plugin {
         }
     }
 
+    // ---- System volume and screen brightness (used by the player gestures and sliders) ----
+    private android.media.AudioManager audio() {
+        return (android.media.AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+    }
+
+    @PluginMethod
+    public void getVolume(PluginCall call) {
+        android.media.AudioManager am = audio();
+        int max = Math.max(1, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        JSObject o = new JSObject();
+        o.put("value", (double) am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / max);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        double v = Math.max(0.0, Math.min(1.0, call.getDouble("value", 0.5)));
+        android.media.AudioManager am = audio();
+        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (int) Math.round(v * max), 0);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getBrightness(PluginCall call) {
+        float b = getActivity().getWindow().getAttributes().screenBrightness;
+        if (b < 0) {
+            try {
+                b = android.provider.Settings.System.getInt(getContext().getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f;
+            } catch (Exception e) {
+                b = 0.5f;
+            }
+        }
+        JSObject o = new JSObject();
+        o.put("value", (double) b);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void setBrightness(PluginCall call) {
+        final double d = call.getDouble("value", -1.0);
+        final float v = d < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : (float) Math.max(0.02, Math.min(1.0, d));
+        getActivity().runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Window w = getActivity().getWindow();
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.screenBrightness = v;
+                w.setAttributes(lp);
+            }
+        });
+        call.resolve();
+    }
+
     @PluginMethod
     public void biometricAvailable(PluginCall call) {
         int r = BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);
