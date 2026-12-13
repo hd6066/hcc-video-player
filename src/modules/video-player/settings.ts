@@ -25,6 +25,7 @@ export interface Settings {
   streaming: { bufferSeconds: number; retries: number };
   security: { pinHash: string; pinSalt: string; appLock: boolean; lockAfterMin: number; privateMode: boolean; biometric: boolean };
   ai: { enabled: boolean; endpoint: string; anonKey: string; accessToken: string; dailyLimit: number; usedDay: string; usedCount: number; lang: 'en' | 'hi' };
+  dashboard: { goalMin: number };
   edu: { enabled: boolean; autoCompletePct: number; popQuizzes: boolean };
   admin: {
     role: Role; storageLimitMB: number;
@@ -52,6 +53,7 @@ export const DEFAULTS: Settings = {
   streaming: { bufferSeconds: 30, retries: 4 },
   security: { pinHash: '', pinSalt: '', appLock: false, lockAfterMin: 1, privateMode: false, biometric: false },
   ai: { enabled: false, endpoint: '', anonKey: '', accessToken: '', dailyLimit: 30, usedDay: '', usedCount: 0, lang: 'en' },
+  dashboard: { goalMin: 60 },
   edu: { enabled: true, autoCompletePct: 90, popQuizzes: true },
   admin: {
     role: 'admin', storageLimitMB: 0,

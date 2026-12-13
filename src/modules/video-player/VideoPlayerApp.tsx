@@ -4,6 +4,7 @@ import Home from './screens/Home';
 import { Library } from './screens/Library';
 import { Duplicates, Folders, PlaylistDetail, Playlists, QueueScreen } from './screens/Browse';
 import { Compare, Downloads, Info, Learning, Network, Private } from './screens/Tools';
+import Dashboard from './screens/Dashboard';
 import { SettingsRouter } from './screens/Settings';
 import { PlayerHost } from './ui/PlayerHost';
 import { PlayerScreen } from './ui/PlayerScreen';
@@ -70,6 +71,7 @@ function Routes() {
     case 'private': return <Private />;
     case 'info': return <Info />;
     case 'compare': return <Compare />;
+    case 'dashboard': return <Dashboard />;
     case 'learning': return <Learning />;
     case 'settings': return <SettingsRouter />;
     case 'play': return <PlayerScreen />;

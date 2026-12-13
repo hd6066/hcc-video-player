@@ -507,12 +507,13 @@ class Player {
     if (st.live || priv) return;
     const done = completed || (dur > 0 && v.currentTime >= dur - 5) ? 1 : 0;
     await db.positions.put({ key: it.key, position: done ? 0 : v.currentTime, duration: dur, updatedAt: now, completed: done as 0 | 1, private: it.private });
-    if (s.edu.enabled && st.playing && elapsed > 0) {
+    if (st.playing && elapsed > 0) {
+      // watch time feeds the Dashboard, independent of Educational mode
       const row = (await db.learning.get(it.key)) ?? { key: it.key, watched: 0, completed: 0 as 0 | 1, lastAt: 0 };
       const pct = dur ? (v.currentTime / dur) * 100 : 0;
-      const nowDone = row.completed || pct >= s.edu.autoCompletePct ? 1 : 0;
+      const nowDone = row.completed || (s.edu.enabled && pct >= s.edu.autoCompletePct) ? 1 : 0;
       await db.learning.put({ ...row, watched: row.watched + elapsed, lastAt: now, completed: nowDone });
-      if (nowDone && !row.completed) { try { getHccBridge().onLectureCompleted?.(it.key); } catch { /* bridge errors must not break playback */ } }
+      if (s.edu.enabled && nowDone && !row.completed) { try { getHccBridge().onLectureCompleted?.(it.key); } catch { /* bridge errors must not break playback */ } }
       const day = todayStr();
       const d = (await db.daily.get(day)) ?? { day, seconds: 0 };
       await db.daily.put({ day, seconds: d.seconds + elapsed });

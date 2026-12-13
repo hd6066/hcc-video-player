@@ -93,3 +93,9 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 - Phase 20 — Player fixes: Screen rotation cycle (Auto / Portrait / Landscape / Follow phone rotation) in the menu, bottom bar and Settings; Slide-to-unlock slider that appears on any touch while locked; the options menu and every player sheet open as a narrow right-hand drawer in landscape (bottom sheet in portrait). Portrait videos play on web; the Android portrait problem is addressed by the rotation modes and is unverified on a device.
 - Phase 21 — Home polish and Storage cleaner: Resume hero card (most recent unfinished video), library stats chips, Recently added rail; Storage shows the 8 largest library items with Remove, and confirms before clearing resume positions.
 - Phase 22 — Update signature check: before launching the Android installer the app compares the signing key of the installed app with the downloaded APK and, if they differ, explains the one-time uninstall instead of Android's 'conflicts with an existing package'; offers Open backup / Download link / Install anyway. Self-test shows the app's signing SHA-256. Java syntax-checked only.
+
+### Patch 23 — Premium Dashboard
+- New `screens/Dashboard.tsx`, route `/dashboard`, Home tile "Dashboard".
+- Widgets: hero (today vs daily goal ring, week total, vs-last-week %, streak, goal stepper), stat tiles, 7/30-day bars (tap for value, table view), 12-week heatmap, time-of-day plays, most-watched top 5, library donut + size.
+- Watch time (`daily`, `learning.watched`) is now recorded for all non-private, non-live playback, no longer only when Educational mode is on. New setting `dashboard.goalMin` (default 60). No DB schema change.
+- Web-tested with seeded data (no console errors). Day buckets use UTC dates (same as existing `todayStr`). Not yet verified on a real phone.

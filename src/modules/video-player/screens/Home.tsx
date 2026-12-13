@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap } from 'lucide-react';
+import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap, LayoutDashboard } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
@@ -66,6 +66,7 @@ export default function Home() {
         {tile(<Music />, 'Audio', () => nav('/audio'))}
         {tile(<ListMusic />, 'Playlists', () => nav('/playlists'))}
         {tile(<Heart />, 'Favorites', () => nav('/favorites'))}
+        {tile(<LayoutDashboard />, 'Dashboard', () => nav('/dashboard'))}
         {tile(<History />, 'Recent', () => nav('/recent'))}
         {cfg.admin.features.downloads && tile(<Download />, 'Downloads', () => nav('/downloads'))}
         {cfg.edu.enabled && cfg.admin.features.edu && tile(<GraduationCap />, 'Learning', () => nav('/learning'))}
