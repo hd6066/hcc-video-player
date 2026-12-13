@@ -24,3 +24,14 @@ export async function clearHistory(olderThanDays?: number): Promise<number> {
   const cutoff = olderThanDays ? Date.now() - olderThanDays * DAY : Infinity;
   return db.history.where('private').equals(0).and((r) => r.at < cutoff).delete();
 }
+
+/** Forget the resume position: the video leaves Continue watching and starts from 0 next time. */
+export async function forgetPositions(keys: string[]): Promise<number> {
+  await db.positions.where('key').anyOf(keys).delete();
+  return keys.length;
+}
+
+/** Mark as fully watched: leaves Continue watching, next play starts from 0. */
+export async function markWatched(keys: string[]): Promise<number> {
+  return db.positions.where('key').anyOf(keys).modify((r) => { r.completed = 1; r.position = 0; });
+}

@@ -1,10 +1,10 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
-import { clearHistory, removeFromHistory } from '../lib/history';
+import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
 import { MediaBrowser, Thumb, openMedia, usePositions } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
@@ -57,6 +57,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const [rename, setRename] = useState<MediaItem | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [histOpen, setHistOpen] = useState(false);
+  const [contOpen, setContOpen] = useState(false);
   const { prog, addFiles, addFolder } = useAddMedia();
   const dev = useDeviceScan();
   const sec = useSecurity();
@@ -115,6 +116,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     </div>
   ) : (
     <div className="flex gap-1.5">
+      {mode === 'continue' && <button aria-label="Continue options" onClick={() => setContOpen(true)} className="rounded-full bg-surface p-2"><History size={18} /></button>}
       {mode === 'recent' && <button aria-label="History options" onClick={() => setHistOpen(true)} className="rounded-full bg-surface p-2"><History size={18} /></button>}
       <button aria-label="Search" onClick={() => setShowSearch((v) => !v)} className="rounded-full bg-surface p-2"><Search size={18} /></button>
       {mode === 'all' && <button aria-label="Group by" onClick={() => setGroupSheet(true)} className={`rounded-full p-2 ${lib.groupBy !== 'none' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
@@ -143,13 +145,20 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
       </>}
 
+      {selecting && mode === 'continue' && (
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+          <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
+          <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
+          <button aria-label="Mark as watched" className="flex items-center gap-1.5 text-sm" onClick={async () => { await markWatched(keys); toast(`${keys.length} marked as watched`); clear(); }}><CheckCheck size={20} />Watched</button>
+          <button aria-label="Remove from continue watching" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await forgetPositions(keys); toast(`${keys.length} removed (they will start from the beginning)`); clear(); }}><Trash2 size={20} />Remove</button>
+        </div>)}
       {selecting && mode === 'recent' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from history" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await removeFromHistory(keys); toast(`${keys.length} removed from Recently played`); clear(); }}><Trash2 size={20} />Remove from history</button>
         </div>)}
-      {selecting && mode !== 'recent' && (
+      {selecting && mode !== 'recent' && mode !== 'continue' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
@@ -171,6 +180,13 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button aria-label="Remove from library" onClick={async () => { if (confirm(`Remove ${keys.length} item(s) from the library? Your original files on the device are not deleted.`)) { await removeMedia(keys); clear(); } }}><Trash2 size={20} className="text-red-400" /></button>
         </div>)}
 
+      <Sheet open={contOpen} onClose={() => setContOpen(false)} title="Continue watching">
+        <div className="flex flex-col gap-2">
+          <button className="btn btn-ghost" onClick={async () => { const n = await markWatched(items.map((m) => m.key)); toast(`${n} marked as watched`); setContOpen(false); }}>Mark everything here as watched</button>
+          <button className="btn btn-ghost text-red-400" onClick={async () => { if (confirm('Remove all videos from Continue watching? They will start from the beginning next time. Videos are not deleted.')) { const n = await forgetPositions(items.map((m) => m.key)); toast(`${n} removed`); setContOpen(false); } }}>Clear Continue watching</button>
+        </div>
+        <p className="mt-2 text-xs text-muted">Long-press a video to pick individual ones. Nothing here deletes a video file.</p>
+      </Sheet>
       <Sheet open={histOpen} onClose={() => setHistOpen(false)} title="Recently played">
         <ToggleRow title="Save watch history" sub="Off = new plays are not added here" checked={lib.keepHistory} onChange={(v) => patchSettings({ library: { keepHistory: v } })} />
         <SelectRow title="Show last" value={lib.recentLimit} options={[{ v: 25, l: '25 videos' }, { v: 50, l: '50 videos' }, { v: 100, l: '100 videos' }, { v: 200, l: '200 videos' }]} onChange={(v) => patchSettings({ library: { recentLimit: v } })} />
