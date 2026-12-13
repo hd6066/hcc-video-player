@@ -34,7 +34,9 @@ jobs:
       - name: Native media plugin + permissions
         run: |
           # Remove Capacitor's default launcher icons so the HCC logo is the only one.
-          rm -rf android/app/src/main/res/mipmap-* android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml android/app/src/main/res/drawable/ic_launcher_background.xml
+          if [ -f native/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml ] && [ -f native/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png ]; then
+            rm -rf android/app/src/main/res/mipmap-* android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml android/app/src/main/res/drawable/ic_launcher_background.xml
+          else echo "::warning::HCC logo files missing in native/; keeping Capacitor's default icon"; fi
           cp -r native/android/. android/
           sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' android/app/src/main/AndroidManifest.xml
