@@ -12,6 +12,7 @@ import { nativeEngineAvailable } from '../lib/native';
 import { toast } from '../lib/toast';
 import { APP_BUILD } from '../lib/update';
 import type { AspectMode } from '../types';
+import { SelfTest } from './SelfTest';
 import { SecuritySettings, StorageScreen, BackupScreen, AISettings, AdminScreen, UpdateScreen } from './SettingsSystem';
 
 export function SettingsRouter() {
@@ -31,6 +32,7 @@ export function SettingsRouter() {
     case 'admin': return <AdminScreen />;
     case 'edu': return <EduSettings />;
     case 'update': return <UpdateScreen />;
+    case 'selftest': return <SelfTest />;
     default: return <Hub />;
   }
 }
@@ -50,6 +52,7 @@ function Hub() {
     ['AI (optional)', 'Backend endpoint & limits', <Brain size={18} />, 'ai'],
     ['Educational mode', 'Notes, quizzes, analytics', <GraduationCap size={18} />, 'edu'],
     ['Admin controls', 'Feature flags, limits, role', <UserCog size={18} />, 'admin'],
+    ['Self-test', 'Check native features & copy a report', <Activity size={18} />, 'selftest'],
     ['App update', `Installed build ${APP_BUILD || 'dev'} · check for a new version`, <RefreshCw size={18} />, 'update'],
   ];
   return (
