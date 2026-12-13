@@ -1,3 +1,4 @@
+import { recordHistory } from '../lib/history';
 import { getHccBridge } from '../integration/hccBridge';
 import { startBackground, stopBackground } from '../lib/nativePip';
 import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
@@ -255,7 +256,7 @@ class Player {
     if (allowFx) { try { this.fx = new AudioFx(v); this.set({ fxOk: true }); this.applyFx(); } catch { this.set({ fxOk: false }); } }
     this.mediaSession();
     void db.media.update(key, { lastPlayed: Date.now(), playCount: item.playCount + 1 });
-    if (!(s.security.privateMode && !item.private)) await db.history.add({ key, at: Date.now(), private: item.private });
+    if (!(s.security.privateMode && !item.private)) await recordHistory(key, item.private);
     try { await v.play(); } catch { /* autoplay blocked: user presses play */ }
   }
 

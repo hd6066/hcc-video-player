@@ -1,3 +1,4 @@
+import { recordHistory } from './history';
 import { Capacitor } from '@capacitor/core';
 import { db } from '../db';
 import { getSettings } from '../settings';
@@ -48,7 +49,7 @@ export async function playNative(m: MediaItem): Promise<boolean> {
       const dur = (r.durationMs ?? 0) > 0 ? (r.durationMs as number) / 1000 : m.duration;
       const done = r.ended || (dur > 0 && (r.positionMs ?? 0) / 1000 >= dur - 5) ? 1 : 0;
       await db.positions.put({ key: m.key, position: done ? 0 : (r.positionMs ?? 0) / 1000, duration: dur, updatedAt: Date.now(), completed: done as 0 | 1, private: m.private });
-      await db.history.add({ key: m.key, at: Date.now(), private: m.private });
+      await recordHistory(m.key, m.private);
     }
     if (r.error) toast(`Native player error: ${r.error}`, 6000);
     return true;
