@@ -50,6 +50,7 @@ async function runAll(set: (r: R[]) => void) {
   add('Native plugin (HccMediaStore)', native ? ((await mediaStoreAvailable()) ? 'pass' : 'fail') : 'na', native ? '' : 'web build: not applicable');
   if (native) {
     try { const g = (await nativeShell.permissionState()).granted; add('Media permission', g ? 'pass' : 'fail', g ? 'granted' : 'not granted (Library > scan)'); } catch (e) { add('Media permission', 'fail', String(e)); }
+    try { const sg = await nativeShell.apkSignatureCheck(); add('App signing key (SHA-256)', sg.installed ? 'info' : 'fail', sg.installed || 'could not read'); } catch { add('App signing key (SHA-256)', 'na', 'older native build'); }
     add('Picture-in-Picture supported', (await nativePipSupported()) ? 'pass' : 'fail');
     add('Biometric available', (await biometricAvailable()) ? 'pass' : 'fail', 'needs a fingerprint/face enrolled');
     add('Native Media3 player included', (await nativePlayerAvailable()) ? 'pass' : 'fail', 'fail = CI built the fallback without it');

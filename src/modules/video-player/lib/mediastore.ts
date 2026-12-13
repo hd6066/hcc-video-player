@@ -28,6 +28,7 @@ interface Plugin {
   openInstallSettings(): Promise<void>;
   downloadApk(o: { url: string }): Promise<{ size: number }>;
   installApk(): Promise<void>;
+  apkSignatureCheck(): Promise<{ installed: string; apk: string; same: boolean; known: boolean }>;
   biometricAvailable(): Promise<{ ok: boolean }>;
   biometricAuth(o: { title: string }): Promise<void>;
   pipSupported(): Promise<{ ok: boolean }>;

@@ -40,6 +40,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import org.json.JSONException;
 import java.io.File;
+import java.security.MessageDigest;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -165,6 +166,48 @@ public class HccMediaStorePlugin extends Plugin {
                 }
             }
         }).start();
+    }
+
+    // SHA-256 of the first signing certificate of a package (installed, or an APK file when path != null).
+    @SuppressWarnings("deprecation")
+    private String certSha(String path) {
+        try {
+            android.content.pm.PackageManager pm = getContext().getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= 28 ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo pi = path == null ? pm.getPackageInfo(getContext().getPackageName(), flags) : pm.getPackageArchiveInfo(path, flags);
+            if (pi == null) return "";
+            android.content.pm.Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.content.pm.SigningInfo si = pi.signingInfo;
+                if (si != null) sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+            } else {
+                sigs = pi.signatures;
+            }
+            if (sigs == null || sigs.length == 0) return "";
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(sigs[0].toByteArray());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < d.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format("%02X", d[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Compares the signing key of the installed app with the downloaded update (if any). */
+    @PluginMethod
+    public void apkSignatureCheck(PluginCall call) {
+        String installed = certSha(null);
+        File f = updateFile();
+        String apk = f.exists() ? certSha(f.getAbsolutePath()) : "";
+        JSObject o = new JSObject();
+        o.put("installed", installed);
+        o.put("apk", apk);
+        o.put("same", !installed.isEmpty() && !apk.isEmpty() && installed.equals(apk));
+        o.put("known", !installed.isEmpty() && !apk.isEmpty());
+        call.resolve(o);
     }
 
     @PluginMethod

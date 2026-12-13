@@ -11,10 +11,11 @@ import type { MediaItem } from '../types';
 import { exportBackup, restoreBackup } from '../lib/backup';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
+import { nav } from '../lib/router';
 import { aiPing } from '../lib/ai';
 import { pickFilesInput } from '../lib/files';
 import { mediaStoreAvailable } from '../lib/mediastore';
-import { APP_BUILD, cachedUpdate, checkUpdate, installUpdate, type UpdateInfo } from '../lib/update';
+import { APP_BUILD, cachedUpdate, checkUpdate, installDownloaded, installUpdate, openUpdate, type UpdateInfo } from '../lib/update';
 import { usedBytes } from '../lib/downloads';
 
 /** PIN gate for protected settings: only shown when a PIN exists. */
@@ -163,16 +164,18 @@ export function UpdateScreen() {
   const [err, setErr] = useState('');
   const [pct, setPct] = useState<number | null>(null);
   const [msg, setMsg] = useState('');
+  const [mismatch, setMismatch] = useState(false);
   const check = async () => {
     setBusy(true); setErr('');
     try { setInfo(await checkUpdate()); } catch (e) { setErr((e as Error).message); }
     setBusy(false);
   };
   const install = async () => {
-    setErr(''); setMsg(''); setPct(0);
+    setErr(''); setMsg(''); setPct(0); setMismatch(false);
     try {
       const r = await installUpdate(info!.apkUrl!, setPct);
       if (r === 'need-permission') setMsg('Allow "Install unknown apps" for this app in the settings screen that just opened, press Back, then tap Download & install again.');
+      else if (r === 'mismatch') { setMismatch(true); setMsg('This update is signed with a different key than the app installed now, so Android will refuse to install it over the top. One-time fix: export a backup (Settings > Backup & restore), uninstall the app, install the new APK, then restore the backup.'); }
       else if (r === 'installing') setMsg('Download complete. Confirm the install in the Android dialog.');
     } catch (e) { setErr((e as Error).message ?? String(e)); }
     setPct(null);
@@ -191,6 +194,11 @@ export function UpdateScreen() {
           {info.notes && <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{info.notes}</p>}
           <button className="btn btn-primary mt-3 w-full" disabled={pct !== null} onClick={install}>{pct === null ? 'Download & install' : pct < 0 ? 'Downloading…' : `Downloading ${pct}%`}</button>
           {msg && <p className="mt-2 text-xs text-secondary">{msg}</p>}
+          {mismatch && <div className="mt-2 flex gap-2">
+            <button className="btn btn-ghost flex-1" onClick={() => nav('/settings/backup')}>Open backup</button>
+            <button className="btn btn-ghost flex-1" onClick={() => void openUpdate(info!.apkUrl!)}>Download link</button>
+            <button className="btn btn-ghost flex-1" onClick={() => void installDownloaded()}>Install anyway</button>
+          </div>}
           <p className="mt-2 text-xs text-muted">The update downloads inside the app and Android asks you to confirm the install; your library and settings stay. Android asks for the “Install unknown apps” permission once.</p>
         </div>
       ) : <p className="px-1 text-sm text-muted">You are on the latest build.</p>)}

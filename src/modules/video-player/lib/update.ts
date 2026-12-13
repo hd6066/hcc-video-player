@@ -36,7 +36,7 @@ export async function openUpdate(url: string): Promise<void> {
   else window.open(url, '_blank');
 }
 
-export type InstallStep = 'need-permission' | 'installing' | 'browser';
+export type InstallStep = 'need-permission' | 'installing' | 'browser' | 'mismatch';
 /**
  * Native: asks Android for "install unknown apps" permission if needed, downloads the APK inside the app (with progress)
  * and opens the system installer. Falls back to the browser when the native updater is not in this build.
@@ -49,6 +49,11 @@ export async function installUpdate(url: string, onProgress: (pct: number) => vo
   const h = await nativeShell.addListener('updateProgress', (e) => onProgress(e.total > 0 ? Math.round((e.done / e.total) * 100) : -1));
   try { await nativeShell.downloadApk({ url }); } finally { void h.remove(); }
   onProgress(100);
+  // Android refuses an update signed with a different key ("conflicts with an existing package"). Say so before it happens.
+  try { const c = await nativeShell.apkSignatureCheck(); if (c.known && !c.same) return 'mismatch'; } catch { /* older native build: just try */ }
   await nativeShell.installApk();
   return 'installing';
 }
+
+/** Starts the system installer for the APK that installUpdate already downloaded (used by "Install anyway"). */
+export async function installDownloaded(): Promise<void> { await nativeShell.installApk(); }
