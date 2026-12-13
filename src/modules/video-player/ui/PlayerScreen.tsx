@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
   Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, SkipBack, SkipForward, Sparkles,
-  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity,
+  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity, ListPlus, ChevronsRight, SlidersHorizontal, Music2, Bookmark, Lightbulb, X,
 } from 'lucide-react';
 import type { AspectMode } from '../types';
 import { player, useClock, usePlayer } from '../engine/player';
 import { useSettings } from '../settings';
 import { detectCaps } from '../lib/caps';
 import { clamp, download, fmtTime } from '../lib/util';
+import { db } from '../db';
 import { toast } from '../lib/toast';
 import { back, nav } from '../lib/router';
 import { getSysBrightness, getSysVolume, levelsNative, resetSysBrightness, setSysBrightness, setSysVolume } from '../lib/nativeLevel';
@@ -32,7 +33,7 @@ export function PlayerScreen() {
   return <VideoControls />;
 }
 
-type Hud = { text: string; icon?: 'sun' | 'vol' | 'seek' } | null;
+type Hud = { text: string; icon?: 'sun' | 'vol' | 'seek'; pct?: number } | null;
 
 function VideoControls() {
   const st = usePlayer();
@@ -92,11 +93,16 @@ function VideoControls() {
     const s = g.sensitivity;
     const k = (delta / rect.height) * 1.4 * s;
     if (a === 'brightness') {
-      if (levelsNative()) { const nb = clamp(gs.current!.b0 - k, 0.02, 1); void setSysBrightness(nb); flash({ text: `${Math.round(nb * 100)}%`, icon: 'sun' }); }
-      else { player.setBrightness(gs.current!.b0 - k); flash({ text: `${Math.round(player.getState().brightness * 100)}%`, icon: 'sun' }); }
+      if (levelsNative()) {
+        const nb = clamp(gs.current!.b0 - k, 0.02, 1);
+        void setSysBrightness(nb).then((r) => { if (r === null) player.setBrightness(nb); });
+        flash({ text: `${Math.round(nb * 100)}%`, icon: 'sun', pct: nb });
+      } else { const nb = clamp(gs.current!.b0 - k, 0.2, 1.6); player.setBrightness(nb); flash({ text: `${Math.round(nb * 100)}%`, icon: 'sun', pct: Math.min(1, nb) }); }
     } else if (a === 'volume') {
-      if (levelsNative()) { const nv = clamp(gs.current!.v0 - k, 0, 1); void setSysVolume(nv); flash({ text: `${Math.round(nv * 100)}%`, icon: 'vol' }); }
-      else { player.setVolume(gs.current!.v0 - k); flash({ text: `${Math.round(player.video.volume * 100)}%`, icon: 'vol' }); }
+      const nv = clamp(gs.current!.v0 - k, 0, 1);
+      if (levelsNative()) void setSysVolume(nv).then((r) => { if (r === null) player.setVolume(nv); });
+      else player.setVolume(nv);
+      flash({ text: `${Math.round(nv * 100)}%`, icon: 'vol', pct: nv });
     }
   };
 
@@ -104,7 +110,7 @@ function VideoControls() {
     if (st.locked) return;
     const rect = e.currentTarget.getBoundingClientRect();
     ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* some WebViews reject capture; tracking still works */ }
     const rx = (e.clientX - rect.left) / rect.width;
     const pd = ptrs.current.size === 2 ? dist(ptrs.current) : 0;
     const fresh: NonNullable<typeof gs.current> = { x: e.clientX, y: e.clientY, zone: (rx < 0.33 ? 'l' : rx > 0.67 ? 'r' : 'c') as 'l' | 'c' | 'r', axis: null, b0: st.brightness, v0: player.video.volume, moved: false, seekTo: player.video.currentTime, pd, z0: st.zoom };
@@ -127,7 +133,7 @@ function VideoControls() {
     if (!g.enabled) return;
     const dx = e.clientX - s.x, dy = e.clientY - s.y;
     const rect = e.currentTarget.getBoundingClientRect();
-    if (!s.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 14) { s.axis = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h'; s.moved = true; }
+    if (!s.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 10) { s.axis = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h'; s.moved = true; }
     if (s.axis === 'v') {
       const a = s.zone === 'l' ? g.leftVertical : s.zone === 'r' ? g.rightVertical : 'none';
       doAction(a, dy, rect);
@@ -193,41 +199,46 @@ function VideoControls() {
 
   const tile = (label: string, icon: React.ReactNode, fn: () => void, on = false, keep = false) => ({ label, icon, on, fn: () => { if (!keep) setSheet(null); fn(); } });
   const open = (id: SheetId) => () => setSheet(id);
+  const loopName = st.loop === 'off' ? 'off' : st.loop === 'one' ? 'this video' : 'playlist';
   const allTiles = [
-    C.speed && tile(`Speed ${st.speed}x`, <Gauge size={20} />, open('speed')),
-    C.ab && tile(st.abA == null ? 'A-B repeat' : st.abB == null ? 'Set B point' : 'Clear A-B', <Repeat size={20} />, () => player.setAB(), st.abA != null, true),
-    tile(`Loop: ${st.loop}`, loopIcon, () => { player.cycleLoop(); toast(`Loop: ${nextLoop(st.loop)}`); }, st.loop !== 'off', true),
-    tile('Audio tracks', <Headphones size={20} />, open('audio')),
-    tile('Subtitles', <Subtitles size={20} />, open('subs'), !!st.subId),
-    st.levels.length > 0 && tile('Quality', <Layers size={20} />, open('quality')),
-    C.aspect && tile('Aspect & zoom', <Scan size={20} />, open('aspect')),
-    C.rotate && tile('Rotate video', <RotateCw size={20} />, () => player.rotate(), st.rotation !== 0, true),
-    C.frameStep && tile('Frame back', <ChevronLeft size={20} />, () => player.stepFrame(-1), false, true),
-    C.frameStep && tile('Frame forward', <ChevronRight size={20} />, () => player.stepFrame(1), false, true),
-    C.sleep && tile('Sleep timer', <Timer size={20} />, open('sleep'), !!st.sleepAt || st.sleepEnd),
-    C.capture && tile('Capture frame', <Camera size={20} />, capture),
-    tile('Queue', <ListVideo size={20} />, open('queue')),
-    C.cast && caps.remotePlayback && tile('Cast', <Cast size={20} />, cast),
-    C.pip && (caps.pip || nativePip) && tile('Picture in picture', <PictureInPicture2 size={20} />, pip),
-    tile('Lock screen', <Lock size={20} />, () => { player.setLocked(true); setShow(false); }),
-    tile('Orientation lock', <ScreenShare size={20} />, lockOrientation),
-    tile(fs ? 'Exit fullscreen' : 'Fullscreen', fs ? <Minimize size={20} /> : <Maximize size={20} />, toggleFs, fs),
-    tile('Audio only', <Headphones size={20} />, () => player.setAudioOnly(true)),
-    cfg.edu.enabled && cfg.admin.features.edu && tile('Educational tools', <GraduationCap size={20} />, open('edu')),
-    aiAvailable() && tile('AI tools', <Sparkles size={20} />, open('ai')),
-    tile('Video info', <Info size={20} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
-    tile('Stats, go to time, intro', <Activity size={20} />, open('more')),
+    tile('Lock', <Lock size={22} />, () => { player.setLocked(true); setShow(false); }),
+    C.sleep && tile(st.sleepAt || st.sleepEnd ? 'Sleep timer (on)' : 'Sleep timer', <Timer size={22} />, open('sleep'), !!st.sleepAt || st.sleepEnd),
+    C.speed && tile(`Playback speed (${st.speed}x)`, <Gauge size={22} />, open('speed')),
+    tile('Jump to time', <ChevronsRight size={22} />, open('jump')),
+    tile('Equalizer', <SlidersHorizontal size={22} />, open('audio')),
+    tile('Play as audio', <Music2 size={22} />, () => player.setAudioOnly(true)),
+    C.pip && (caps.pip || nativePip) && tile('Pop-up player (PiP)', <PictureInPicture2 size={22} />, pip),
+    tile(`Repeat mode: ${loopName}`, <Repeat size={22} />, () => player.cycleLoop(), st.loop !== 'off', true),
+    tile('Video information', <Info size={22} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
+    tile('Bookmarks', <Bookmark size={22} />, open('marks')),
+    C.ab && tile(st.abA == null ? 'A-B repeat' : st.abB == null ? 'A-B repeat: set B' : 'A-B repeat: clear', <Repeat1 size={22} />, () => player.setAB(), st.abA != null, true),
+    tile('Save playlist', <ListPlus size={22} />, async () => { if (!st.queue.length) return; await db.playlists.add({ name: `${st.item?.folder || 'Queue'} · ${new Date().toLocaleDateString()}`, keys: [...st.queue], createdAt: Date.now() }); toast(`Saved ${st.queue.length} video(s) as a playlist`); }),
+    tile('Subtitles', <Subtitles size={22} />, open('subs'), !!st.subId),
+    tile('Audio track & delay', <Headphones size={22} />, open('audio')),
+    st.levels.length > 0 && tile('Quality', <Layers size={22} />, open('quality')),
+    C.aspect && tile(`Screen fit & zoom (${ASPECT_LABEL[st.aspect] ?? st.aspect})`, <Scan size={22} />, open('aspect')),
+    C.rotate && tile('Rotate video', <RotateCw size={22} />, () => player.rotate(), st.rotation !== 0, true),
+    tile('Screen orientation lock', <ScreenShare size={22} />, lockOrientation),
+    C.frameStep && tile('Previous frame', <ChevronLeft size={22} />, () => player.stepFrame(-1), false, true),
+    C.frameStep && tile('Next frame', <ChevronRight size={22} />, () => player.stepFrame(1), false, true),
+    C.capture && tile('Capture frame', <Camera size={22} />, capture),
+    tile('Playback queue', <ListVideo size={22} />, open('queue')),
+    C.cast && caps.remotePlayback && tile('Cast', <Cast size={22} />, cast),
+    cfg.edu.enabled && cfg.admin.features.edu && tile('Educational tools', <GraduationCap size={22} />, open('edu')),
+    aiAvailable() && tile('AI tools', <Sparkles size={22} />, open('ai')),
+    tile('Stats, skip intro', <Activity size={22} />, open('more')),
+    tile('Control settings', <Settings2 size={22} />, () => nav('/settings/gestures')),
+    tile('Video player tips', <Lightbulb size={22} />, open('tips')),
   ].filter(Boolean) as { label: string; icon: React.ReactNode; on: boolean; fn: () => void }[];
-  const aspects: [AspectMode, string][] = [['fit', 'Fit'], ['fill', 'Fill'], ['stretch', 'Stretch'], ['zoom', 'Zoom'], ['16:9', '16:9'], ['4:3', '4:3']];
-  const allGrid = (
-    <div>
-      <LevelSliders />
-      <div className="mb-1 px-1 text-xs font-semibold uppercase text-muted">Screen fit</div>
-      <div className="mb-4 flex flex-wrap gap-2">{aspects.map(([m, l]) => <button key={m} onClick={() => player.setAspect(m)} className={`chip ${st.aspect === m ? 'chip-on' : ''}`}>{l}</button>)}</div>
-      <div className="grid grid-cols-3 gap-2">
-      {allTiles.map((t) => (
-        <button key={t.label} onClick={t.fn} className={`flex flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-3 text-center text-[11px] leading-tight ${t.on ? 'bg-primary/30 text-secondary' : 'bg-white/5'}`}>{t.icon}<span>{t.label}</span></button>
-      ))}
+  const panel = (
+    <div className="absolute inset-0 z-[80]" onClick={() => setSheet(null)}>
+      <div onClick={(e) => e.stopPropagation()} className="absolute bottom-0 right-0 top-0 w-[min(340px,84vw)] overflow-y-auto bg-[#2b3242]/95 pb-4 shadow-2xl backdrop-blur" style={{ paddingTop: 'max(env(safe-area-inset-top), 10px)', paddingRight: 'env(safe-area-inset-right)' }}>
+        <div className="flex items-center justify-between px-5 pb-1"><span className="text-sm font-semibold text-muted">Options</span><button aria-label="Close menu" onClick={() => setSheet(null)} className="rounded-full bg-white/10 p-1.5"><X size={16} /></button></div>
+        {allTiles.map((t) => (
+          <button key={t.label} onClick={t.fn} className={`flex w-full items-center gap-4 px-5 py-3 text-left text-[15px] active:bg-white/10 ${t.on ? 'text-amber-400' : ''}`}>{t.icon}<span className="min-w-0 flex-1">{t.label}</span></button>
+        ))}
+        <div className="mx-5 mb-1 mt-3 text-xs font-semibold uppercase text-muted">Volume &amp; brightness</div>
+        <LevelSliders />
       </div>
     </div>
   );
@@ -237,7 +248,7 @@ function VideoControls() {
       {ripple && <div className={`pointer-events-none absolute top-1/2 h-40 w-40 -translate-y-1/2 animate-pulseRing rounded-full bg-white/20 ${ripple === 'l' ? 'left-6' : 'right-6'}`} />}
       {hud && (
         <div className="pointer-events-none absolute left-1/2 top-16 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm">
-          {hud.icon === 'sun' ? <Sun size={16} /> : hud.icon === 'vol' ? <Volume2 size={16} /> : null}{hud.text}
+          {hud.icon === 'sun' ? <Sun size={16} /> : hud.icon === 'vol' ? <Volume2 size={16} /> : null}{hud.pct != null && <span className="h-1.5 w-24 overflow-hidden rounded-full bg-white/25"><span className="block h-full rounded-full bg-secondary" style={{ width: `${Math.round(hud.pct * 100)}%` }} /></span>}{hud.text}
         </div>
       )}
       {st.buffering && <div className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-white/20 border-t-secondary" />}
@@ -300,7 +311,8 @@ function VideoControls() {
         </div>
       )}
       <QuizPopup />
-      <PlayerSheets sheet={sheet} setSheet={setSheet} all={allGrid} />
+      {sheet === 'all' && panel}
+      <PlayerSheets sheet={sheet} setSheet={setSheet} />
     </div>
   );
 }

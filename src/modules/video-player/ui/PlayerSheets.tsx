@@ -15,7 +15,7 @@ import { EduPanel } from './EduPanel';
 import { AIPanel } from './AIPanel';
 import type { AspectMode } from '../types';
 
-export type SheetId = null | 'speed' | 'audio' | 'subs' | 'quality' | 'sleep' | 'queue' | 'aspect' | 'more' | 'all' | 'edu' | 'ai';
+export type SheetId = null | 'speed' | 'audio' | 'subs' | 'quality' | 'sleep' | 'queue' | 'aspect' | 'more' | 'all' | 'jump' | 'marks' | 'tips' | 'edu' | 'ai';
 
 export function PlayerSheets({ sheet, setSheet, all }: { sheet: SheetId; setSheet: (s: SheetId) => void; all?: React.ReactNode }) {
   const close = () => setSheet(null);
@@ -28,7 +28,9 @@ export function PlayerSheets({ sheet, setSheet, all }: { sheet: SheetId; setShee
       <Sheet open={sheet === 'sleep'} onClose={close} title="Sleep timer"><SleepSheet onPick={close} /></Sheet>
       <Sheet open={sheet === 'queue'} onClose={close} title="Playback queue"><QueueSheet /></Sheet>
       <Sheet open={sheet === 'aspect'} onClose={close} title="Aspect ratio & zoom"><AspectSheet /></Sheet>
-      <Sheet open={sheet === 'all'} onClose={close} title="All options" tall>{all}</Sheet>
+      <Sheet open={sheet === 'jump'} onClose={close} title="Jump to time"><JumpSheet close={close} /></Sheet>
+      <Sheet open={sheet === 'marks'} onClose={close} title="Bookmarks" tall><BookmarksSheet close={close} /></Sheet>
+      <Sheet open={sheet === 'tips'} onClose={close} title="Video player tips"><TipsSheet /></Sheet>
       <Sheet open={sheet === 'more'} onClose={close} title="More" tall><MoreSheet close={close} /></Sheet>
       <Sheet open={sheet === 'edu'} onClose={close} title="Educational tools" tall><EduPanel /></Sheet>
       <Sheet open={sheet === 'ai'} onClose={close} title="AI tools" tall><AIPanel /></Sheet>
@@ -180,6 +182,65 @@ function MoreSheet({ close }: { close: () => void }) {
           <div key={k} className="flex justify-between px-4 py-2"><span className="text-muted">{k}</span><span>{v}</span></div>))}
       </div>
       <SelectRow title="Loop" value={st.loop} options={[{ v: 'off', l: 'Off' }, { v: 'one', l: 'This video' }, { v: 'all', l: 'Playlist' }]} onChange={(v) => player.setLoop(v)} />
+    </div>
+  );
+}
+
+function JumpSheet({ close }: { close: () => void }) {
+  const st = usePlayer();
+  const time = useClock().time;
+  const [go, setGo] = useState('');
+  const dur = st.live ? 0 : (player.video.duration || 0);
+  return (
+    <div>
+      <p className="mb-2 text-sm text-muted">Now {fmtTime(time)}{dur ? ` / ${fmtTime(dur)}` : ''}</p>
+      <div className="mb-3 flex gap-2">
+        <input className="input" autoFocus placeholder="e.g. 1:23:45 or 12:30 or 90" value={go} onChange={(e) => setGo(e.target.value)} />
+        <button className="btn btn-primary" onClick={() => { const t = parseTime(go); if (t == null) return toast('Invalid time'); player.seek(t); close(); }}>Go</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {[-60, -30, -10, 10, 30, 60].map((d) => <button key={d} className="chip" onClick={() => player.seekBy(d)}>{d > 0 ? '+' : '−'}{Math.abs(d)}s</button>)}
+      </div>
+    </div>
+  );
+}
+
+function BookmarksSheet({ close }: { close: () => void }) {
+  const st = usePlayer();
+  const time = useClock().time;
+  const key = st.key ?? '';
+  const marks = useLiveQuery(() => db.bookmarks.where('key').equals(key).and((b) => b.kind === 'bookmark').sortBy('t'), [key], []);
+  return (
+    <div>
+      <button className="btn btn-primary mb-3 w-full" onClick={async () => { await db.bookmarks.add({ key, t: time, label: `Bookmark ${fmtTime(time)}`, kind: 'bookmark', createdAt: Date.now() }); toast(`Bookmarked at ${fmtTime(time)}`); }}><Plus size={16} />Add bookmark at {fmtTime(time)}</button>
+      {marks.length === 0 ? <p className="text-sm text-muted">No bookmarks for this video yet.</p> : (
+        <div className="card divide-y divide-white/5">
+          {marks.map((b) => (
+            <div key={b.id} className="flex items-center gap-2 px-4 py-2.5 text-sm">
+              <button className="flex-1 text-left" onClick={() => { player.seek(b.t); close(); }}><span className="font-mono text-secondary">{fmtTime(b.t)}</span> <span className="ml-2">{b.label}</span></button>
+              <button aria-label="Delete bookmark" onClick={() => void db.bookmarks.delete(b.id!)}><Trash2 size={16} className="text-red-400" /></button>
+            </div>))}
+        </div>)}
+    </div>
+  );
+}
+
+function TipsSheet() {
+  const g = useSettings().gestures;
+  const act = (a: string) => (a === 'brightness' ? 'brightness' : a === 'volume' ? 'volume' : 'nothing');
+  const rows: [string, string][] = [
+    ['Swipe up/down on the left', `Changes ${act(g.leftVertical)}`],
+    ['Swipe up/down on the right', `Changes ${act(g.rightVertical)}`],
+    ['Swipe left/right', g.horizontal === 'seek' ? 'Seeks through the video' : 'Does nothing (off in settings)'],
+    ['Double-tap left / right', g.doubleTapSide === 'seek' ? 'Rewind / forward' : 'Does nothing (off in settings)'],
+    ['Double-tap centre', g.doubleTapCenter === 'playpause' ? 'Play / pause' : 'Does nothing (off in settings)'],
+    ['Pinch with two fingers', g.pinchZoom ? 'Zoom the picture' : 'Off in settings'],
+    ['Single tap', 'Show or hide the controls'],
+    ['Lock', 'Locks all touches. Tap "Unlock" at the bottom to release'],
+  ];
+  return (
+    <div className="card divide-y divide-white/5 text-sm">
+      {rows.map(([a, b]) => <div key={a} className="px-4 py-2.5"><div className="font-medium">{a}</div><div className="text-xs text-muted">{b}</div></div>)}
     </div>
   );
 }
