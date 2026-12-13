@@ -74,7 +74,7 @@ function PlaybackSettings() {
         <SelectRow title="Default speed" value={p.defaultSpeed} options={[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ v, l: `${v}x` }))} onChange={(v) => set({ defaultSpeed: v })} />
         <SelectRow title="Default aspect ratio" value={p.aspect} options={aspects.map((v) => ({ v, l: v }))} onChange={(v) => set({ aspect: v })} />
         <SelectRow title="Seek step (buttons / double-tap)" value={p.seekStep} options={[5, 10, 15, 30].map((v) => ({ v, l: `${v}s` }))} onChange={(v) => set({ seekStep: v })} />
-        <SelectRow title="Video orientation" value={p.orientation} options={[{ v: 'auto', l: 'Auto' }, { v: 'landscape', l: 'Landscape' }, { v: 'portrait', l: 'Portrait' }]} onChange={(v) => set({ orientation: v })} />
+        <SelectRow title="Video orientation" value={p.orientation} options={[{ v: 'auto', l: 'Auto' }, { v: 'landscape', l: 'Landscape' }, { v: 'portrait', l: 'Portrait' }, { v: 'sensor', l: 'Follow phone rotation' }]} onChange={(v) => set({ orientation: v })} />
         <SelectRow title="Default loop" value={p.loop} options={[{ v: 'off', l: 'Off' }, { v: 'one', l: 'One' }, { v: 'all', l: 'Playlist' }]} onChange={(v) => set({ loop: v })} />
         <SelectRow title="Assumed frame rate (if not measurable)" value={p.fps} options={[24, 25, 30, 60].map((v) => ({ v, l: `${v}` }))} onChange={(v) => set({ fps: v })} />
       </Section>

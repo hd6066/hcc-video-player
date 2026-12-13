@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { AspectMode } from '../types';
 import { player, useClock, usePlayer } from '../engine/player';
-import { useSettings } from '../settings';
+import { patchSettings, useSettings } from '../settings';
 import { detectCaps } from '../lib/caps';
 import { clamp, download, fmtTime } from '../lib/util';
 import { db } from '../db';
@@ -71,6 +71,7 @@ function VideoControls() {
   useEffect(() => { void setImmersive(true); return () => { void setImmersive(false); void resetSysBrightness(); }; }, []);
   useEffect(() => {
     const o = cfg.playback.orientation;
+    if (o === 'sensor') { void shellLock('unlock'); return; }
     if (o !== 'auto') { void shellLock(o === 'landscape' ? 'landscape' : 'portrait'); return () => { void shellLock('unlock'); }; }
     // Auto: follow the video, like MX Player. Wide video -> landscape, tall video -> portrait.
     const v = player.video;
@@ -88,6 +89,10 @@ function VideoControls() {
   const gs = useRef<{ x: number; y: number; zone: 'l' | 'c' | 'r'; axis: 'v' | 'h' | null; b0: number; v0: number; moved: boolean; seekTo: number; pd: number; z0: number } | null>(null);
   const lastTap = useRef<{ t: number; zone: string } | null>(null);
   const tapT = useRef<number>();
+  const [lockHint, setLockHint] = useState(false);
+  const lockT = useRef<number>();
+  const showLockHint = useCallback(() => { setLockHint(true); clearTimeout(lockT.current); lockT.current = window.setTimeout(() => setLockHint(false), 3500); }, []);
+  useEffect(() => { if (st.locked) showLockHint(); else setLockHint(false); }, [st.locked, showLockHint]);
 
   const doAction = (a: string, delta: number, rect: DOMRect) => {
     const s = g.sensitivity;
@@ -107,7 +112,7 @@ function VideoControls() {
   };
 
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (st.locked) return;
+    if (st.locked) { showLockHint(); return; }
     const rect = e.currentTarget.getBoundingClientRect();
     ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* some WebViews reject capture; tracking still works */ }
@@ -170,10 +175,12 @@ function VideoControls() {
   const toggleFs = async () => {
     if (isNativePlatform()) { const next = !fs; await setImmersive(next); setFs(next); return; }
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { toast('Fullscreen not allowed here'); } };
-  const lockOrientation = async () => {
-    const cur = (await currentOrientation()) === 'landscape' ? 'portrait' : 'landscape';
-    if (await shellLock(cur)) toast(`Orientation: ${cur}`);
-    else toast('Orientation lock is not supported by this browser/WebView.');
+  const ORI_LABEL = { auto: 'Auto (follow video)', portrait: 'Portrait', landscape: 'Landscape', sensor: 'Phone sensor' } as const;
+  const lockOrientation = () => {
+    const order = ['auto', 'portrait', 'landscape', 'sensor'] as const;
+    const next = order[(order.indexOf(cfg.playback.orientation) + 1) % order.length];
+    patchSettings({ playback: { orientation: next } });
+    toast(`Screen rotation: ${ORI_LABEL[next]}`);
   };
   const pip = async () => {
     if (nativePip) { if (!(await enterNativePip(st.item?.width ?? 16, st.item?.height ?? 9))) toast('Picture-in-Picture is not available right now'); return; }
@@ -218,7 +225,7 @@ function VideoControls() {
     st.levels.length > 0 && tile('Quality', <Layers size={22} />, open('quality')),
     C.aspect && tile(`Screen fit & zoom (${ASPECT_LABEL[st.aspect] ?? st.aspect})`, <Scan size={22} />, open('aspect')),
     C.rotate && tile('Rotate video', <RotateCw size={22} />, () => player.rotate(), st.rotation !== 0, true),
-    tile('Screen orientation lock', <ScreenShare size={22} />, lockOrientation),
+    tile(`Screen rotation: ${ORI_LABEL[cfg.playback.orientation]}`, <ScreenShare size={22} />, lockOrientation, false, true),
     C.frameStep && tile('Previous frame', <ChevronLeft size={22} />, () => player.stepFrame(-1), false, true),
     C.frameStep && tile('Next frame', <ChevronRight size={22} />, () => player.stepFrame(1), false, true),
     C.capture && tile('Capture frame', <Camera size={22} />, capture),
@@ -232,7 +239,7 @@ function VideoControls() {
   ].filter(Boolean) as { label: string; icon: React.ReactNode; on: boolean; fn: () => void }[];
   const panel = (
     <div className="absolute inset-0 z-[80]" onClick={() => setSheet(null)}>
-      <div onClick={(e) => e.stopPropagation()} className="absolute bottom-0 right-0 top-0 w-[min(340px,84vw)] overflow-y-auto bg-[#2b3242]/95 pb-4 shadow-2xl backdrop-blur" style={{ paddingTop: 'max(env(safe-area-inset-top), 10px)', paddingRight: 'env(safe-area-inset-right)' }}>
+      <div onClick={(e) => e.stopPropagation()} className="absolute bottom-0 right-0 top-0 w-[min(300px,62vw)] overflow-y-auto bg-[#2b3242]/95 pb-4 shadow-2xl backdrop-blur" style={{ paddingTop: 'max(env(safe-area-inset-top), 10px)', paddingRight: 'env(safe-area-inset-right)' }}>
         <div className="flex items-center justify-between px-5 pb-1"><span className="text-sm font-semibold text-muted">Options</span><button aria-label="Close menu" onClick={() => setSheet(null)} className="rounded-full bg-white/10 p-1.5"><X size={16} /></button></div>
         {allTiles.map((t) => (
           <button key={t.label} onClick={t.fn} className={`flex w-full items-center gap-4 px-5 py-3 text-left text-[15px] active:bg-white/10 ${t.on ? 'text-amber-400' : ''}`}>{t.icon}<span className="min-w-0 flex-1">{t.label}</span></button>
@@ -254,9 +261,7 @@ function VideoControls() {
       {st.buffering && <div className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-4 border-white/20 border-t-secondary" />}
 
       {st.locked ? (
-        <button aria-label="Unlock screen" onClick={() => player.setLocked(false)} className={`safe-b absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-5 py-3 text-sm transition ${dim}`} onPointerDown={bump}>
-          <Unlock className="mr-2 inline" size={16} />Tap to unlock
-        </button>
+        <SlideUnlock visible={lockHint} onTouch={showLockHint} onDone={() => { player.setLocked(false); setLockHint(false); }} />
       ) : (
         <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between transition-[opacity,visibility] duration-200 ${dim}`} onPointerDown={bump}>
           {/* top */}
@@ -313,6 +318,30 @@ function VideoControls() {
       <QuizPopup />
       {sheet === 'all' && panel}
       <PlayerSheets sheet={sheet} setSheet={setSheet} />
+    </div>
+  );
+}
+
+/** Slide the round handle to the right to unlock. Appears for a few seconds after any touch while locked. */
+function SlideUnlock({ visible, onTouch, onDone }: { visible: boolean; onTouch: () => void; onDone: () => void }) {
+  const W = 260, T = 52, MAX = W - T;
+  const [x, setX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const sx = useRef(0);
+  return (
+    <div className={`absolute left-1/2 z-[75] -translate-x-1/2 transition-opacity duration-200 ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`} style={{ bottom: 'max(env(safe-area-inset-bottom), 28px)', width: W, height: T }}>
+      <div className="relative h-full w-full overflow-hidden rounded-full bg-black/75 ring-1 ring-white/25">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pl-8 text-sm text-white/70" style={{ opacity: 1 - x / MAX }}>Slide to unlock &rsaquo;&rsaquo;</div>
+        <div aria-label="Slide to unlock" role="slider" aria-valuenow={Math.round((x / MAX) * 100)}
+          className="absolute left-0 top-0 flex touch-none items-center justify-center rounded-full bg-primary"
+          style={{ width: T, height: T, transform: `translateX(${x}px)`, transition: dragging ? 'none' : 'transform 180ms' }}
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); sx.current = e.clientX - x; setDragging(true); onTouch(); }}
+          onPointerMove={(e) => { if (dragging) { setX(Math.max(0, Math.min(MAX, e.clientX - sx.current))); onTouch(); } }}
+          onPointerUp={() => { setDragging(false); if (x >= MAX * 0.85) { setX(0); onDone(); } else setX(0); }}
+          onPointerCancel={() => { setDragging(false); setX(0); }}>
+          <Unlock size={22} />
+        </div>
+      </div>
     </div>
   );
 }

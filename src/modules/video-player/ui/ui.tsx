@@ -18,11 +18,11 @@ export function Screen({ title, children, actions, onBack, noBack }: { title: st
   );
 }
 
-export function Sheet({ open, onClose, title, children, tall }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; tall?: boolean }) {
+export function Sheet({ open, onClose, title, children, tall, side }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; tall?: boolean; side?: boolean }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/60" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className={`safe-b w-full max-w-xl animate-fadeUp overflow-y-auto rounded-t-3xl bg-surface p-4 ${tall ? 'h-[85%]' : 'max-h-[80%]'}`}>
+    <div className={`fixed inset-0 z-[90] flex items-end justify-center bg-black/60 ${side ? 'landscape:items-stretch landscape:justify-end' : ''}`} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className={`safe-b w-full max-w-xl animate-fadeUp overflow-y-auto rounded-t-3xl bg-surface p-4 ${tall ? 'h-[85%]' : 'max-h-[80%]'} ${side ? 'landscape:h-full landscape:max-h-full landscape:w-[min(340px,48vw)] landscape:max-w-none landscape:rounded-none landscape:rounded-l-3xl' : ''}`}>
         <div className="mb-3 flex items-center">
           <h2 className="flex-1 text-base font-semibold">{title}</h2>
           <button aria-label="Close" onClick={onClose} className="rounded-full bg-surface2 p-1.5"><X size={16} /></button>

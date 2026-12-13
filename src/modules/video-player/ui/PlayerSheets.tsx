@@ -21,19 +21,19 @@ export function PlayerSheets({ sheet, setSheet, all }: { sheet: SheetId; setShee
   const close = () => setSheet(null);
   return (
     <>
-      <Sheet open={sheet === 'speed'} onClose={close} title="Playback speed"><SpeedSheet /></Sheet>
-      <Sheet open={sheet === 'audio'} onClose={close} title="Audio" tall><AudioSheet /></Sheet>
-      <Sheet open={sheet === 'subs'} onClose={close} title="Subtitles" tall><SubsSheet /></Sheet>
-      <Sheet open={sheet === 'quality'} onClose={close} title="Quality"><QualitySheet onPick={close} /></Sheet>
-      <Sheet open={sheet === 'sleep'} onClose={close} title="Sleep timer"><SleepSheet onPick={close} /></Sheet>
-      <Sheet open={sheet === 'queue'} onClose={close} title="Playback queue"><QueueSheet /></Sheet>
-      <Sheet open={sheet === 'aspect'} onClose={close} title="Aspect ratio & zoom"><AspectSheet /></Sheet>
-      <Sheet open={sheet === 'jump'} onClose={close} title="Jump to time"><JumpSheet close={close} /></Sheet>
-      <Sheet open={sheet === 'marks'} onClose={close} title="Bookmarks" tall><BookmarksSheet close={close} /></Sheet>
-      <Sheet open={sheet === 'tips'} onClose={close} title="Video player tips"><TipsSheet /></Sheet>
-      <Sheet open={sheet === 'more'} onClose={close} title="More" tall><MoreSheet close={close} /></Sheet>
-      <Sheet open={sheet === 'edu'} onClose={close} title="Educational tools" tall><EduPanel /></Sheet>
-      <Sheet open={sheet === 'ai'} onClose={close} title="AI tools" tall><AIPanel /></Sheet>
+      <Sheet side open={sheet === 'speed'} onClose={close} title="Playback speed"><SpeedSheet /></Sheet>
+      <Sheet side open={sheet === 'audio'} onClose={close} title="Audio" tall><AudioSheet /></Sheet>
+      <Sheet side open={sheet === 'subs'} onClose={close} title="Subtitles" tall><SubsSheet /></Sheet>
+      <Sheet side open={sheet === 'quality'} onClose={close} title="Quality"><QualitySheet onPick={close} /></Sheet>
+      <Sheet side open={sheet === 'sleep'} onClose={close} title="Sleep timer"><SleepSheet onPick={close} /></Sheet>
+      <Sheet side open={sheet === 'queue'} onClose={close} title="Playback queue"><QueueSheet /></Sheet>
+      <Sheet side open={sheet === 'aspect'} onClose={close} title="Aspect ratio & zoom"><AspectSheet /></Sheet>
+      <Sheet side open={sheet === 'jump'} onClose={close} title="Jump to time"><JumpSheet close={close} /></Sheet>
+      <Sheet side open={sheet === 'marks'} onClose={close} title="Bookmarks" tall><BookmarksSheet close={close} /></Sheet>
+      <Sheet side open={sheet === 'tips'} onClose={close} title="Video player tips"><TipsSheet /></Sheet>
+      <Sheet side open={sheet === 'more'} onClose={close} title="More" tall><MoreSheet close={close} /></Sheet>
+      <Sheet side open={sheet === 'edu'} onClose={close} title="Educational tools" tall><EduPanel /></Sheet>
+      <Sheet side open={sheet === 'ai'} onClose={close} title="AI tools" tall><AIPanel /></Sheet>
     </>
   );
 }

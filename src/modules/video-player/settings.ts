@@ -12,7 +12,7 @@ export interface Settings {
   theme: { mode: 'amoled' | 'dark'; primary: string; secondary: string; surface: string };
   playback: {
     defaultSpeed: number; resume: boolean; autoPlayNext: boolean; loop: 'off' | 'one' | 'all'; seekStep: number;
-    aspect: AspectMode; orientation: 'auto' | 'landscape' | 'portrait'; fps: number; autoSkipIntro: boolean;
+    aspect: AspectMode; orientation: 'auto' | 'landscape' | 'portrait' | 'sensor'; fps: number; autoSkipIntro: boolean;
     perVideo: boolean; controlsTimeout: number; decoder: 'auto' | 'hw' | 'sw'; backgroundAudio: boolean; autoPip: boolean; nativeFallback: boolean;
   };
   controls: { frameStep: boolean; ab: boolean; speed: boolean; pip: boolean; aspect: boolean; rotate: boolean; sleep: boolean; cast: boolean; capture: boolean };
