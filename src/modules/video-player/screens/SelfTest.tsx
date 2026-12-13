@@ -15,6 +15,26 @@ import { toast } from '../lib/toast';
 type St = 'pass' | 'fail' | 'na' | 'info';
 interface R { name: string; st: St; note: string }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function playbackTest(): Promise<string> {
+  const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180; const g = cv.getContext('2d')!;
+  const mt = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
+  if (!mt) throw new Error('MediaRecorder not available: cannot generate a test clip');
+  const rec = new MediaRecorder(cv.captureStream(25), { mimeType: mt }); const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const done = new Promise<void>((r) => { rec.onstop = () => r(); });
+  rec.start(); const t0 = performance.now();
+  while (performance.now() - t0 < 1500) { g.fillStyle = `hsl(${(performance.now() / 5) % 360},80%,50%)`; g.fillRect(0, 0, 320, 180); await sleep(40); }
+  rec.stop(); await done;
+  const url = URL.createObjectURL(new Blob(chunks, { type: mt }));
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = url;
+  try {
+    await new Promise<void>((res, rej) => { v.onerror = () => rej(new Error('decode error code ' + v.error?.code)); v.onloadeddata = () => res(); setTimeout(() => rej(new Error('timeout loading clip')), 6000); });
+    await v.play(); await sleep(800);
+    const q = v.getVideoPlaybackQuality?.();
+    if (v.currentTime <= 0.1) throw new Error('clip loaded but did not advance');
+    return `played ${v.currentTime.toFixed(1)} s, decoded ${q?.totalVideoFrames ?? '?'} frames, dropped ${q?.droppedVideoFrames ?? '?'} (${mt})`;
+  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+}
 const MIMES: [string, string][] = [
   ['H.264 MP4', 'video/mp4; codecs="avc1.640028,mp4a.40.2"'], ['HEVC MP4', 'video/mp4; codecs="hvc1.1.6.L120.B0"'],
   ['VP9 WebM', 'video/webm; codecs="vp9"'], ['AV1 MP4', 'video/mp4; codecs="av01.0.08M.08"'],
@@ -62,6 +82,7 @@ export function SelfTest() {
     setActive('');
   };
   const tests: [string, () => Promise<string>][] = [
+    ['Test: video playback pipeline', playbackTest],
     ['Test: background service (3 s)', async () => { await nativeShell.startBackground({ title: 'HCC self-test' }); await sleep(3000); await nativeShell.stopBackground(); return 'started & stopped; a notification should have appeared'; }],
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],
@@ -81,10 +102,10 @@ export function SelfTest() {
         <button disabled={busy} onClick={run} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-semibold disabled:opacity-50"><Play size={16} />{busy ? 'Running…' : 'Run checks'}</button>
         <button disabled={!rows.length} onClick={copy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-surface py-3 text-sm font-semibold disabled:opacity-40"><Copy size={16} />Copy report</button>
       </div>
-      <Section title="Active tests (Android only)">
+      <Section title="Active tests">
         {tests.map(([n, fn]) => (
-          <button key={n} disabled={!native || !!active || busy} onClick={() => active_test(n, fn)} className="flex w-full items-center justify-between px-4 py-3 text-left text-sm disabled:opacity-40">
-            <span>{n}</span><span className="text-xs text-muted">{!native ? 'Android only' : active === n ? 'running…' : 'tap'}</span>
+          <button key={n} disabled={(!native && !n.includes('playback')) || !!active || busy} onClick={() => active_test(n, fn)} className="flex w-full items-center justify-between px-4 py-3 text-left text-sm disabled:opacity-40">
+            <span>{n}</span><span className="text-xs text-muted">{!native && !n.includes('playback') ? 'Android only' : active === n ? 'running…' : 'tap'}</span>
           </button>
         ))}
       </Section>
@@ -96,7 +117,7 @@ export function SelfTest() {
           </div>
         ))}
       </Section>}
-      <p className="px-1 text-center text-xs text-muted">Run checks, tap the 3 active tests, then Copy report and send it to me.</p>
+      <p className="px-1 text-center text-xs text-muted">Run checks, tap the 4 active tests, then Copy report and send it to me.</p>
     </Screen>
   );
 }
