@@ -23,12 +23,18 @@ jobs:
           if [ -z "$KS" ]; then echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; fi
           mkdir -p ~/.android
           echo "$KS" | base64 -d > ~/.android/debug.keystore
+          # Fail loudly (instead of silently signing with a random key) if the secret is not the expected keystore.
+          keytool -list -keystore ~/.android/debug.keystore -storepass android > ks.txt 2>&1 || { cat ks.txt; echo "::error::KEYSTORE_B64 is not a valid keystore with store password 'android'"; exit 1; }
+          grep -q androiddebugkey ks.txt || { cat ks.txt; echo "::error::The keystore must contain the alias androiddebugkey"; exit 1; }
+          echo "Keystore OK:"; keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 "SHA256:"
       - run: npm install --legacy-peer-deps
       - run: npm run build
       - run: npx cap add android
       - run: npx cap sync android
       - name: Native media plugin + permissions
         run: |
+          # Remove Capacitor's default launcher icons so the HCC logo is the only one.
+          rm -rf android/app/src/main/res/mipmap-* android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml android/app/src/main/res/drawable/ic_launcher_background.xml
           cp -r native/android/. android/
           sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' android/app/src/main/AndroidManifest.xml
@@ -43,6 +49,11 @@ jobs:
           cat android/app/src/main/AndroidManifest.xml
           grep -n "uses-permission" android/app/src/main/AndroidManifest.xml
           find android -name "*.java" -path "*premiumvideoplayer*"
+      - name: Sign with the fixed key explicitly (same key for every build)
+        run: |
+          cp ~/.android/debug.keystore android/app/hcc.keystore
+          sed -i '0,/^android {/s//android {\n    signingConfigs {\n        debug {\n            storeFile file("hcc.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }/' android/app/build.gradle
+          grep -n "hcc.keystore" android/app/build.gradle
       - name: Version number
         run: |
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
@@ -77,6 +88,12 @@ jobs:
             build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }
             echo "native-player: NOT INCLUDED (see warning above)"
           fi
+      - name: Verify the APK is signed with the fixed key
+        run: |
+          KS=$(keytool -list -v -keystore android/app/hcc.keystore -storepass android | grep -m1 "SHA256:")
+          APK=$(keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -m1 "SHA256:")
+          echo "keystore: $KS"; echo "apk:      $APK"
+          [ -n "$KS" ] && [ "$KS" = "$APK" ] || { echo "::error::APK is NOT signed with the fixed key. Updates would not install."; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: hcc-player-debug-apk
