@@ -148,3 +148,8 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Report: on the phone, Back from a Settings option / inner page left the app to the phone's home screen.
 - New dependency `@capacitor/app` (^6.0.3). `lib/backButton.ts` takes over the hardware/gesture Back: closes an open sheet first, else `history.back()` one step; if there is no earlier page (app opened directly on it) it goes to the parent page (`/settings/x` → `/settings` → `/`); on Home the first press shows "Press back again to exit", the second exits. Locked player screen ignores Back.
 - Web behaviour unchanged (Playwright back/scroll/sheet test re-run OK). The Android path is native-only and NOT tested on a phone; CI must sync the new plugin (`npm install` + `cap sync` already run).
+
+### Patch 32 — Settings search + thumbnail diagnostics
+- Settings: search box on top (`screens/settingsIndex.ts`, ~65 settings with extra keywords); tapping a result opens that settings page. Web test OK.
+- Self-test: "Test: video thumbnails" reports how many device videos have a picture and what the native thumbnail call returns for one (OK / EMPTY / ERROR) — to find why thumbnails stay empty on a phone.
+- Note: the CI build of patches 25–31 failed (stale `engine/player.ts` in the repo); `catchup-all-patch.zip` carries the complete current source.

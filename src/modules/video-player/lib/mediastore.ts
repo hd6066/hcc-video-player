@@ -173,3 +173,18 @@ export async function renameDeviceMedia(key: string, name: string): Promise<stri
   const r = await P.renameMedia({ kind: p[1], id: Number(p[2]), name });
   return r.name;
 }
+
+/** Diagnostic for the Self-test: how many device videos have a thumbnail, and what the native thumbnail call returns for one of them. */
+export async function thumbProbe(): Promise<string> {
+  const vids = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video').toArray();
+  const have = vids.filter((m) => !!m.thumb).length;
+  if (!vids.length) return 'no device videos in the library yet (run a device scan first)';
+  const pick = vids.find((m) => !m.thumb) ?? vids[0];
+  const id = Number(pick.key.split(':')[2]);
+  let native = '';
+  try {
+    const { data } = await P.thumb({ id, size: 320 });
+    native = data ? `native thumbnail OK (${Math.round(data.length * 0.75 / 1024)} KB) for "${pick.name}"` : `native returned EMPTY for "${pick.name}" (${pick.ext})`;
+  } catch (e) { native = `native thumbnail ERROR: ${(e as Error).message}`; }
+  return `${have}/${vids.length} videos have a picture · ${native}`;
+}

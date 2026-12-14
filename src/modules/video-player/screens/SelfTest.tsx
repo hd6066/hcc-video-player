@@ -5,7 +5,7 @@ import { Screen, Section } from '../ui/ui';
 import { db } from '../db';
 import { getSettings } from '../settings';
 import { APP_BUILD } from '../lib/update';
-import { mediaStoreAvailable, nativeShell } from '../lib/mediastore';
+import { mediaStoreAvailable, nativeShell, thumbProbe } from '../lib/mediastore';
 import { nativePipSupported } from '../lib/nativePip';
 import { nativePlayerAvailable } from '../lib/nativePlay';
 import { biometricAvailable } from '../lib/security';
@@ -84,6 +84,7 @@ export function SelfTest() {
   };
   const tests: [string, () => Promise<string>][] = [
     ['Test: video playback pipeline', playbackTest],
+    ['Test: video thumbnails', thumbProbe],
     ['Test: background service (3 s)', async () => { await nativeShell.startBackground({ title: 'HCC self-test' }); await sleep(3000); await nativeShell.stopBackground(); return 'started & stopped; a notification should have appeared'; }],
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],

@@ -1,7 +1,7 @@
 import { isNativePlatform } from '../lib/native';
 import { useEffect, useState } from 'react';
 import {
-  Activity, Archive, RefreshCw, Brain, Cpu, GraduationCap, HardDrive, Hand, Headphones, Layers, Lock, Palette, Play, ShieldCheck, Subtitles, UserCog,
+  Activity, Archive, RefreshCw, Search, X, Brain, Cpu, GraduationCap, HardDrive, Hand, Headphones, Layers, Lock, Palette, Play, ShieldCheck, Subtitles, UserCog,
 } from 'lucide-react';
 import { Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { patchSettings, useSettings, type GestureAction } from '../settings';
@@ -13,6 +13,7 @@ import { toast } from '../lib/toast';
 import { APP_BUILD } from '../lib/update';
 import type { AspectMode } from '../types';
 import { SelfTest } from './SelfTest';
+import { SETTINGS_INDEX } from './settingsIndex';
 import { SecuritySettings, StorageScreen, BackupScreen, AISettings, AdminScreen, UpdateScreen } from './SettingsSystem';
 
 export function SettingsRouter() {
@@ -37,7 +38,15 @@ export function SettingsRouter() {
   }
 }
 
+function SearchResults({ q }: { q: string }) {
+  const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = SETTINGS_INDEX.filter(([t, sec, , w]) => { const hay = `${t} ${sec} ${w}`.toLowerCase(); return toks.every((k) => hay.includes(k)); }).slice(0, 30);
+  if (!hits.length) return <p className="px-2 py-10 text-center text-sm text-muted">Koi setting nahi mili. Dusra shabd try karo (jaise "speed", "subtitle", "pin", "dark").</p>;
+  return <Section>{hits.map(([t, sec, to]) => <Row key={`${to}-${t}`} title={t} sub={sec} onClick={() => nav(`/settings/${to}`)} />)}</Section>;
+}
+
 function Hub() {
+  const [qs, setQs] = useState('');
   const items: [string, string, React.ReactNode, string][] = [
     ['Playback', 'Speed, resume, loop, seek step', <Play size={18} />, 'playback'],
     ['Gestures', 'Custom actions & sensitivity', <Hand size={18} />, 'gestures'],
@@ -57,9 +66,16 @@ function Hub() {
   ];
   return (
     <Screen title="Settings" noBack>
+      <div className="relative mb-3">
+        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+        <input className="input w-full" style={{ paddingLeft: 38 }} placeholder="Search settings (speed, subtitle, PIN…)" value={qs} onChange={(e) => setQs(e.target.value)} aria-label="Search settings" />
+        {qs && <button aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted" onClick={() => setQs('')}><X size={16} /></button>}
+      </div>
+      {qs.trim() ? <SearchResults q={qs} /> : <>
       <Section>{items.map(([t, s, i, to]) => <Row key={to} icon={i} title={t} sub={s} onClick={() => nav(`/settings/${to}`)} />)}</Section>
       <Section title="Tools"><Row icon={<Activity size={18} />} title="Compare two videos" sub="Side by side, synced" onClick={() => nav('/compare')} /><Row icon={<ShieldCheck size={18} />} title="Duplicate finder" onClick={() => nav('/duplicates')} /></Section>
       <p className="px-1 text-center text-xs text-muted">HCC Premium Video Player · web engine build</p>
+      </>}
     </Screen>
   );
 }
