@@ -165,3 +165,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - `Thumb` (ui/MediaViews.tsx): a card that is on screen loads its video's scene (~10 % in) with a tiny muted `<video>` (max 8 at once, staggered), shows it and stores a 240 px JPEG so the next time is instant. Only if the web engine cannot decode the file, the native Android thumbnail is requested as fallback.
 - Removed the bulk "make every thumbnail after scan" job (that caused the freeze fixed in patch 33). Storage → "Clear thumbnail cache" / "Retry failed thumbnails" updated.
 - Web-tested with 40 seeded device-style items: only the 8 visible cards produced scenes and saved pictures; no console errors. Not tested on a phone (device videos are served by the app's own `/_hcc_media_/` URL).
+
+### Patch 35 — Instant thumbnails (native image URL)
+- Feedback: web-side scene loading was too slow; all cards should show a scene as soon as the app opens.
+- `MediaWebViewClient` now serves `/_hcc_thumb_/{videoId}` = small JPEG scene from Android (system thumbnail cache, MediaMetadataRetriever frame at ~10 % as fallback), on the WebView's own IO thread. Device-video cards just use `<img src=... loading="lazy">`: no bridge calls, no base64, no database writes, no decoding in JS.
+- If an image request fails, the card falls back to the previous method (tiny muted video scene, then native bridge thumbnail).
+- Web-tested with a mocked endpoint: cards fill within ~1.5 s, zero DB writes, no errors. The real native endpoint is Java parse-checked only; not tested on a phone.

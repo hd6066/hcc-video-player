@@ -17,7 +17,8 @@ export async function openMedia(m: MediaItem, queue: string[]) {
 }
 
 /* Picture on a video card: a real scene from the video itself, taken automatically.
- * 1) a stored picture is used if there is one; 2) otherwise the card loads the video's first scene (about 10 % in, no black intro)
+ * 0) device videos: the app's WebView serves a small JPEG scene straight from Android (/_hcc_thumb_/id) - instant, nothing stored, no JS work;
+ *    1) a stored picture is used if there is one; 2) if that fails the card loads the video's first scene (about 10 % in, no black intro)
  *    with a tiny muted <video>, shows it, and saves a small JPEG so the next time it is instant; 3) only if the web engine cannot
  *    decode the file (HEVC etc.) the native Android thumbnail is asked for. Only cards on screen do any work, nothing runs in bulk. */
 let activePreviews = 0;
@@ -39,6 +40,8 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
   const [src, setSrc] = useState<string>();
   const [visible, setVisible] = useState(false);
   const [live, setLive] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const [nativeImg, setNativeImg] = useState<'try' | 'bad'>('try');
+  const nativeId = m.source === 'mediastore' && m.kind === 'video' ? m.key.split(':')[2] : '';
   useEffect(() => {
     const el = ref.current; if (!el) return;
     const io = new IntersectionObserver((e) => setVisible(e[0].isIntersecting), { rootMargin: '120px' });
@@ -46,7 +49,7 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
     return () => io.disconnect();
   }, []);
   useEffect(() => { if (visible && m.thumb) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb]);
-  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && m.source === 'mediastore' && live !== 'failed';
+  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && m.source === 'mediastore' && live !== 'failed' && (!nativeId || nativeImg === 'bad');
   useEffect(() => {
     if (!canPreview) return;
     let cancelled = false, counted = false;
@@ -83,6 +86,8 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
   return (
     <div ref={ref} className={`relative overflow-hidden bg-surface2 ${className}`}>
       {src ? <img src={src} alt="" className="h-full w-full object-cover" draggable={false} />
+        : nativeId && nativeImg === 'try' ? <img src={`/_hcc_thumb_/${nativeId}`} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} onError={() => setNativeImg('bad')} />
+        : live === 'ready' && !src ? <div className="h-full w-full bg-surface2" />
         : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} className={live === 'loading' ? 'animate-pulse' : ''} />}</div>}
       {m.duration > 0 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px]">{fmtTime(m.duration)}</span>}
       {m.unsupported ? <span className="absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[9px] font-semibold text-black">Web can't decode</span> : null}

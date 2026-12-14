@@ -711,9 +711,13 @@ public class HccMediaStorePlugin extends Plugin {
 
     /** Fallback thumbnail: a frame at ~10% of the video (skips black intros), scaled to the card size. */
     private Bitmap frameAt(Uri uri, int size) {
+        return frameAtStatic(getContext(), uri, size);
+    }
+
+    static Bitmap frameAtStatic(android.content.Context ctx, Uri uri, int size) {
         android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
         try {
-            mmr.setDataSource(getContext(), uri);
+            mmr.setDataSource(ctx, uri);
             String d = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
             long durMs = d == null ? 0L : Long.parseLong(d);
             long atUs = Math.max(0L, durMs * 100L); // 10% of the duration, in microseconds

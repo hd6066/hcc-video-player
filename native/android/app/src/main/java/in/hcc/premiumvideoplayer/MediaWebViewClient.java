@@ -22,6 +22,7 @@ import java.util.Map;
  */
 public class MediaWebViewClient extends BridgeWebViewClient {
     private static final String PREFIX = "/_hcc_media_/";
+    private static final String THUMB = "/_hcc_thumb_/";
     private final Bridge bridge;
 
     public MediaWebViewClient(Bridge bridge) {
@@ -37,7 +38,42 @@ public class MediaWebViewClient extends BridgeWebViewClient {
             if (r != null) return r;
             return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
         }
+        if (path != null && path.startsWith(THUMB)) {
+            WebResourceResponse r = thumb(path.substring(THUMB.length()));
+            if (r != null) return r;
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
         return super.shouldInterceptRequest(view, request);
+    }
+
+    /** /_hcc_thumb_/{videoId}: a small JPEG scene of the video. Served straight to <img>, so no bridge, no database, no JS work. */
+    private WebResourceResponse thumb(String rest) {
+        try {
+            if (!rest.matches("[0-9]{1,18}")) return null;
+            long id = Long.parseLong(rest);
+            Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+            android.content.Context ctx = bridge.getContext();
+            android.graphics.Bitmap bmp = null;
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    bmp = ctx.getContentResolver().loadThumbnail(uri, new android.util.Size(320, 180), null);
+                } else {
+                    bmp = MediaStore.Video.Thumbnails.getThumbnail(ctx.getContentResolver(), id, MediaStore.Video.Thumbnails.MINI_KIND, null);
+                }
+            } catch (Exception ignored) {
+                bmp = null; // no system thumbnail: take a frame ourselves
+            }
+            if (bmp == null) bmp = HccMediaStorePlugin.frameAtStatic(ctx, uri, 320);
+            if (bmp == null) return null;
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos);
+            Map<String, String> h = new HashMap<String, String>();
+            h.put("Cache-Control", "max-age=604800");
+            h.put("Access-Control-Allow-Origin", "*");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new java.io.ByteArrayInputStream(bos.toByteArray()));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private WebResourceResponse serve(WebResourceRequest request, String rest) {
