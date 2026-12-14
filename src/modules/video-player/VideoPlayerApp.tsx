@@ -14,6 +14,10 @@ import { PinPad } from './ui/PinPad';
 import { Toasts } from './ui/ui';
 import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer } from './engine/player';
+import { clearThumbCache } from './lib/files';
+import { getSettings } from './settings';
+import { toast } from './lib/toast';
+import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
 import { useSecurity, lockPrivate } from './lib/security';
 
 function Splash() {
@@ -86,6 +90,24 @@ export function VideoPlayerApp() {
   const st = usePlayer();
   const sec = useSecurity();
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
+
+  useEffect(() => {
+    // low-memory signal from Android: free what can be rebuilt (thumbnail object URLs); playback keeps running
+    const f = () => { clearThumbCache(); };
+    window.addEventListener('hcclowmemory', f);
+    return () => window.removeEventListener('hcclowmemory', f);
+  }, []);
+
+  useEffect(() => {
+    // audio plays but the WebView cannot show the picture -> hand the file to the native Media3 player automatically
+    player.onNoPicture = (it) => { void (async () => {
+      if (!getSettings().playback.nativeFallback || !(await nativePlayerAvailable()) || !canPlayNative(it)) return;
+      toast('Opening in the native player…');
+      player.close();
+      await playNative(it);
+    })(); };
+    return () => { player.onNoPicture = null; };
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setSplash(false), 1100);

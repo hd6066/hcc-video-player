@@ -138,3 +138,8 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Home shows "Creating video thumbnails… x/y" progress while they are made in the background.
 - Settings → Storage: "Clear thumbnail cache" now rebuilds device thumbnails automatically; new "Rebuild missing thumbnails".
 - Not tested on a phone (native part parse-checked only).
+
+### Patch 30 — Low-memory handling + split-screen check
+- `MainActivity.onTrimMemory` → web event `hcclowmemory` → thumbnail object-URL cache is freed (playback untouched). Thumbnails reload on demand.
+- Multi-window was already enabled in the manifest (`resizeableActivity`). Web layout checked at split-screen sizes 412×380 and 700×320: no horizontal overflow, player controls usable (bottom bar scrolls). Real multi-window on a phone: not tested.
+- Still not done: Chromecast/DLNA, real folder move, Study Hub/Smart Quiz bridge, AI deployment, system-wide floating overlay.

@@ -71,6 +71,19 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Android asks apps to free memory (low-end phones, many apps open): tell the web layer so it drops thumbnail caches. */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && getBridge() != null) {
+            try {
+                getBridge().triggerWindowJSEvent("hcclowmemory", "{\"level\":" + level + "}");
+            } catch (Exception ignored) {
+                // web layer not ready
+            }
+        }
+    }
+
     @Override
     public void onDestroy() {
         dropPipReceiver();
