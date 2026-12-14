@@ -709,8 +709,29 @@ public class HccMediaStorePlugin extends Plugin {
         }
     }
 
-    @PluginMethod
+    /** Fallback thumbnail: a frame at ~10% of the video (skips black intros), scaled to the card size. */
+    private Bitmap frameAt(Uri uri, int size) {
+        android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(getContext(), uri);
+            String d = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            long durMs = d == null ? 0L : Long.parseLong(d);
+            long atUs = Math.max(0L, durMs * 100L); // 10% of the duration, in microseconds
+            Bitmap f = mmr.getFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (f == null) f = mmr.getFrameAtTime(-1);
+            if (f == null) return null;
+            int w = size;
+            int h = Math.max(1, Math.round(f.getHeight() * (w / (float) f.getWidth())));
+            return Bitmap.createScaledBitmap(f, w, h, true);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { mmr.release(); } catch (Exception ignored) { /* nothing to release */ }
+        }
+    }
+
     @SuppressWarnings("deprecation")
+    @PluginMethod
     public void thumb(PluginCall call) {
         if (!granted()) {
             call.reject("Media permission not granted");
@@ -722,15 +743,20 @@ public class HccMediaStorePlugin extends Plugin {
             call.reject("id required");
             return;
         }
+        Bitmap bmp = null;
+        Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
         try {
             ContentResolver cr = getContext().getContentResolver();
-            Bitmap bmp;
             if (Build.VERSION.SDK_INT >= 29) {
-                Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
                 bmp = cr.loadThumbnail(uri, new Size(size, size * 9 / 16), null);
             } else {
                 bmp = MediaStore.Video.Thumbnails.getThumbnail(cr, id, MediaStore.Video.Thumbnails.MINI_KIND, null);
             }
+        } catch (Exception ignored) {
+            bmp = null; // system thumbnail missing: decode a frame ourselves below
+        }
+        if (bmp == null) bmp = frameAt(uri, size);
+        try {
             JSObject r = new JSObject();
             if (bmp == null) {
                 r.put("data", "");

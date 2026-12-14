@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { db } from '../db';
 import { getSettings } from '../settings';
@@ -103,6 +104,14 @@ export function scanDevice(opts: { interactive: boolean; onStatus?: (s: string) 
 }
 
 const thumbTried = new Set<string>();
+let thumbTotal = 0, thumbDone = 0;
+const thumbSubs = new Set<() => void>();
+const thumbEmit = () => thumbSubs.forEach((f) => f());
+/** Live progress of background thumbnail creation: {done,total}; total 0 = idle. */
+export function useThumbProgress() {
+  return useSyncExternalStore((f) => { thumbSubs.add(f); return () => { thumbSubs.delete(f); }; }, () => `${thumbDone}/${thumbTotal}`)
+    .split('/').map(Number) as [number, number];
+}
 let thumbQ: MediaItem[] = [];
 let thumbWorkers = 0;
 async function thumbWorker() {
@@ -111,29 +120,33 @@ async function thumbWorker() {
     while (thumbQ.length) {
       const m = thumbQ.shift() as MediaItem;
       const id = Number(m.key.split(':')[2]);
-      if (!id) continue;
+      if (!id) { thumbDone++; continue; }
       try {
         const { data } = await P.thumb({ id, size: 320 });
-        if (!data) continue;
+        if (!data) { thumbDone++; continue; }
         const bin = atob(data); const u8 = new Uint8Array(bin.length);
         for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
         await db.media.update(m.key, { thumb: new Blob([u8], { type: 'image/jpeg' }) });
       } catch { /* no thumbnail for this file */ }
+      thumbDone++; if (thumbDone % 5 === 0) thumbEmit();
     }
-  } finally { thumbWorkers--; }
+  } finally { thumbWorkers--; if (!thumbWorkers) { thumbTotal = 0; thumbDone = 0; } thumbEmit(); }
 }
 /** Ask for one thumbnail now (called when a card scrolls into view). Front of the queue so visible cards fill first. */
 export function requestThumb(m: MediaItem) {
   if (m.thumb || m.kind !== 'video' || m.source !== 'mediastore' || !Capacitor.isNativePlatform() || thumbTried.has(m.key)) return;
   thumbTried.add(m.key);
-  thumbQ.unshift(m);
+  thumbQ.unshift(m); thumbTotal++;
   while (thumbWorkers < 3) void thumbWorker();
 }
 /** After a scan: every video that still has no thumbnail (older scans never made them), newest first, in the background. */
+/** Forget earlier failures and create every missing thumbnail again (Storage → Rebuild thumbnails). */
+export async function rebuildThumbs() { thumbTried.clear(); await fillMissingThumbs(); }
 async function fillMissingThumbs() {
   const all = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video' && !m.thumb).toArray();
   all.sort((a, b) => b.addedAt - a.addedAt);
-  for (const m of all) { if (!thumbTried.has(m.key)) { thumbTried.add(m.key); thumbQ.push(m); } }
+  for (const m of all) { if (!thumbTried.has(m.key)) { thumbTried.add(m.key); thumbQ.push(m); thumbTotal++; } }
+  thumbEmit();
   while (thumbWorkers < 3 && thumbQ.length) void thumbWorker();
 }
 

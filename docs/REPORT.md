@@ -132,3 +132,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Native `renameMedia` (MediaStore DISPLAY_NAME). Android 11+: system write-permission dialog (`createWriteRequest`), then the rename; Android 8–10: direct update, may be refused for files other apps created (clear message shown).
 - Library → select 1 item → Rename: for device-scanned files it now renames the actual file (extension kept automatically); web-picked files still rename the library name only (sheet text says which).
 - Not done: real folder move (still library-virtual). Java only parse-checked; not tested on a phone. Library key is MediaStore id so history/favorites/resume survive the rename.
+
+### Patch 29 — Video thumbnails, second pass
+- Native `thumb`: if the system thumbnail is missing/fails (HEVC, freshly added, old Android), a frame at ~10% of the video is decoded with MediaMetadataRetriever (skips black intros).
+- Home shows "Creating video thumbnails… x/y" progress while they are made in the background.
+- Settings → Storage: "Clear thumbnail cache" now rebuilds device thumbnails automatically; new "Rebuild missing thumbnails".
+- Not tested on a phone (native part parse-checked only).

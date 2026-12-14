@@ -1,3 +1,4 @@
+import { rebuildThumbs } from '../lib/mediastore';
 import { useEffect, useState } from 'react';
 import { Empty, Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
@@ -91,7 +92,8 @@ export function StorageScreen() {
             right={<button className="chip text-red-400" onClick={async () => { if (confirm(`Remove "${m.name}" from the library? The file itself is not deleted${m.key.startsWith('ms:') ? ' (use Videos > select > Delete from phone to free space)' : ' unless it was copied into app storage'}.`)) { await removeMedia([m.key]); void refresh(); } }}>Remove</button>} />))}
       </Section>
       <Section title="Cleaner">
-        <Row title="Clear thumbnail cache" sub={`${counts.thumbs} thumbnails; they regenerate when files are re-added`} onClick={async () => { await db.media.toCollection().modify((m) => { delete m.thumb; }); clearThumbCache(); toast('Thumbnails cleared'); void refresh(); }} />
+        <Row title="Clear thumbnail cache" sub={`${counts.thumbs} thumbnails; device videos are rebuilt automatically`} onClick={async () => { await db.media.toCollection().modify((m) => { delete m.thumb; }); clearThumbCache(); toast('Thumbnails cleared, rebuilding…'); void rebuildThumbs(); void refresh(); }} />
+        <Row title="Rebuild missing thumbnails" sub="Retries every video that has no picture yet (device videos)" onClick={async () => { await rebuildThumbs(); toast('Rebuilding thumbnails in the background'); }} />
         <Row title="Clear playback history" sub={`${counts.history} entries`} onClick={async () => { if (confirm('Clear history (resume positions are kept)?')) { await db.history.clear(); void refresh(); } }} />
         <Row title="Clear resume positions" sub="Every video will start from the beginning" onClick={async () => { if (confirm('Clear all resume positions? Videos will start from the beginning.')) { await db.positions.clear(); toast('Resume positions cleared'); } }} />
         <Row title="Remove orphan download chunks" sub={`${counts.orphan} chunks`} onClick={async () => { const dls = await db.downloads.toArray(); const live = new Set(dls.filter((d) => d.status !== 'done').map((d) => d.id!)); await db.dlChunks.filter((c) => !live.has(c.dl)).delete(); toast('Cleaned'); void refresh(); }} />
