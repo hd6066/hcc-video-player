@@ -16,19 +16,74 @@ export async function openMedia(m: MediaItem, queue: string[]) {
   nav('/play');
 }
 
+/* Picture on a video card: a real scene from the video itself, taken automatically.
+ * 1) a stored picture is used if there is one; 2) otherwise the card loads the video's first scene (about 10 % in, no black intro)
+ *    with a tiny muted <video>, shows it, and saves a small JPEG so the next time it is instant; 3) only if the web engine cannot
+ *    decode the file (HEVC etc.) the native Android thumbnail is asked for. Only cards on screen do any work, nothing runs in bulk. */
+let activePreviews = 0;
+const saveQ: [string, Blob][] = [];
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function saveThumbLater(key: string, blob: Blob) {
+  saveQ.push([key, blob]);
+  if (saveTimer) return;
+  saveTimer = setTimeout(async () => {
+    saveTimer = null;
+    const batch = saveQ.splice(0, saveQ.length);
+    try { await db.transaction('rw', db.media, async () => { for (const [k, t] of batch) await db.media.update(k, { thumb: t }); }); } catch { /* removed meanwhile */ }
+  }, 1200);
+}
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 export function Thumb({ m, className = '' }: { m: MediaItem; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string>();
+  const [visible, setVisible] = useState(false);
+  const [live, setLive] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   useEffect(() => {
     const el = ref.current; if (!el) return;
-    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { if (m.thumb) setSrc(thumbUrl(m.key, m.thumb)); else requestThumb(m); io.disconnect(); } }, { rootMargin: '200px' });
+    const io = new IntersectionObserver((e) => setVisible(e[0].isIntersecting), { rootMargin: '120px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [m.key, m.thumb]);
+  }, []);
+  useEffect(() => { if (visible && m.thumb) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb]);
+  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && m.source === 'mediastore' && live !== 'failed';
+  useEffect(() => {
+    if (!canPreview) return;
+    let cancelled = false, counted = false;
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.poster = BLANK;
+    const give = (why: 'failed' | 'ready') => { if (counted) { activePreviews--; counted = false; } if (why === 'failed' && !cancelled) { setLive('failed'); requestThumb(m); } v.removeAttribute('src'); v.load(); };
+    const start = () => {
+      if (cancelled) return;
+      if (activePreviews >= 8) { timer = setTimeout(start, 400); return; }   // at most 8 small decoders at once (low-end phones)
+      activePreviews++; counted = true; setLive('loading');
+      const at = Math.max(1, Math.min(30, (m.duration || 10) * 0.1));
+      const done = () => {
+        if (cancelled || !v.videoWidth) { give('failed'); return; }
+        try {
+          const w = 240, h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
+          const c = document.createElement('canvas'); c.width = w; c.height = h;
+          c.getContext('2d')?.drawImage(v, 0, 0, w, h);
+          c.toBlob((b) => { if (b) saveThumbLater(m.key, b); }, 'image/jpeg', 0.7);
+        } catch { /* canvas not readable: the card still shows the scene below */ }
+        if (!cancelled) setLive('ready');
+        give('ready');
+      };
+      v.addEventListener('seeked', done, { once: true });
+      v.addEventListener('loadeddata', () => { try { v.currentTime = at; } catch { done(); } }, { once: true });
+      v.addEventListener('error', () => give('failed'), { once: true });
+      v.src = m.url as string;
+      failTimer = setTimeout(() => { if (!cancelled && live !== 'ready') give('failed'); }, 6000);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined, failTimer: ReturnType<typeof setTimeout> | undefined;
+    timer = setTimeout(start, 150 + Math.random() * 250);   // stagger so a fresh screen does not start everything in the same frame
+    return () => { cancelled = true; clearTimeout(timer); clearTimeout(failTimer); if (counted) { activePreviews--; counted = false; } v.removeAttribute('src'); v.load(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canPreview, m.key]);
   return (
     <div ref={ref} className={`relative overflow-hidden bg-surface2 ${className}`}>
       {src ? <img src={src} alt="" className="h-full w-full object-cover" draggable={false} />
-        : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} />}</div>}
+        : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} className={live === 'loading' ? 'animate-pulse' : ''} />}</div>}
       {m.duration > 0 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px]">{fmtTime(m.duration)}</span>}
       {m.unsupported ? <span className="absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[9px] font-semibold text-black">Web can't decode</span> : null}
     </div>

@@ -159,3 +159,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Fix: one thumbnail worker (240 px), batched DB writes (24 per transaction), 60 ms pause per file, work pauses while a video plays or the app is hidden, auto-scan starts 3 s after the UI is up, thumbnails start 4 s after a scan.
 - Safe mode: `bootGuard()` sets a flag at start and removes it after 6 healthy seconds; if the flag is still set at the next start (the last run froze), device scan + thumbnails stay paused and Home shows "Safe mode … Resume". Web-tested (flag cleared after 6 s; simulated freeze shows banner; Resume hides it).
 - Not verified on the phone (the freeze itself only happens with the real 1400-video library).
+
+### Patch 34 — Thumbnails = a real scene from the video, taken automatically on demand
+- User request: no separate thumbnail machinery; show a scene from the video itself.
+- `Thumb` (ui/MediaViews.tsx): a card that is on screen loads its video's scene (~10 % in) with a tiny muted `<video>` (max 8 at once, staggered), shows it and stores a 240 px JPEG so the next time is instant. Only if the web engine cannot decode the file, the native Android thumbnail is requested as fallback.
+- Removed the bulk "make every thumbnail after scan" job (that caused the freeze fixed in patch 33). Storage → "Clear thumbnail cache" / "Retry failed thumbnails" updated.
+- Web-tested with 40 seeded device-style items: only the 8 visible cards produced scenes and saved pictures; no console errors. Not tested on a phone (device videos are served by the app's own `/_hcc_media_/` URL).

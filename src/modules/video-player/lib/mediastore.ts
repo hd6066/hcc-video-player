@@ -93,7 +93,7 @@ export function scanDevice(opts: { interactive: boolean; onStatus?: (s: string) 
         const stale = gone.filter((k) => !live.has(k));
         if (stale.length) { await removeMedia(stale); removed = stale.length; }
       }
-      void fillMissingThumbs();
+      // thumbnails are made on demand by the cards themselves (scene from the video); no bulk job
       return { added, updated, removed, total: items.length };
     } catch (e) {
       opts.onStatus?.((e as Error).message);
@@ -133,7 +133,7 @@ export function bootGuard() {
   } catch { safe = false; }
   safeSubs.forEach((f) => f());
 }
-export function leaveSafeMode() { safe = false; safeSubs.forEach((f) => f()); void fillMissingThumbs(); }
+export function leaveSafeMode() { safe = false; safeSubs.forEach((f) => f()); }
 /** The app sets this: background work waits while it returns false (video playing, app hidden). */
 export let backgroundGate: () => boolean = () => !document.hidden;
 export const setBackgroundGate = (f: () => boolean) => { backgroundGate = f; };
@@ -175,18 +175,7 @@ export function requestThumb(m: MediaItem) {
   if (!thumbWorkers) void thumbWorker();
 }
 /** Forget earlier failures and create every missing thumbnail again (Storage → Rebuild thumbnails). */
-export async function rebuildThumbs() { thumbTried.clear(); await fillMissingThumbs(); }
-/** After a scan: every video that still has no thumbnail, newest first, slowly in the background (starts after a short pause). */
-async function fillMissingThumbs() {
-  if (safe) return;
-  await sleep(4000);
-  const all = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video' && !m.thumb).toArray();
-  all.sort((a, b) => b.addedAt - a.addedAt);
-  for (const m of all) { if (!thumbTried.has(m.key)) { thumbTried.add(m.key); thumbQ.push(m); thumbTotal++; } }
-  thumbEmit();
-  if (!thumbWorkers && thumbQ.length) void thumbWorker();
-}
-
+export async function rebuildThumbs() { thumbTried.clear(); }
 /** Launch-time silent scan: only if enabled, available and the permission was already granted. */
 export async function autoScan(): Promise<void> {
   if (!getSettings().library.autoScan || safe) return;
