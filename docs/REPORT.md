@@ -119,3 +119,16 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 - `ui/ui.tsx`: every `Screen` restores its scroll position on Back (`scrollMem`); every `Sheet` closes with Back.
 - Library: search text/box, "load more" page count kept; selection mode exits on Back. Browse: playlist picker selection same.
 - Web (Playwright): Folders → F0 → scroll 900px → other tab → Back = same folder at scroll 900; Back closes Sort sheet without leaving the page; search text kept. Android hardware Back uses the same WebView history, but is not yet tested on a phone.
+
+### Patch 27 — Fixes from the user's screen recording (12:04, Android)
+Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the WebView's grey default poster (play icon in an oval) while time advanced = audio plays, picture not decoded; (2) Dark.S01E08 (MKV) opened in the Media3 screen, which had only the basic controller, while other videos had the full web player UI = "some videos have all options, some don't"; (3) every thumbnail in Home/Library was a placeholder icon.
+- `engine/player.ts`: no-picture watchdog (audio >2.5 s but videoWidth 0 or no video frame presented) → error "Picture can't be decoded here" + `onNoPicture` hook; default poster hidden with a transparent poster.
+- `VideoPlayerApp.tsx`: on no-picture, MediaStore videos auto-open in the native Media3 player (if "Native player" setting on). Picked/web files just show the explanation.
+- `NativePlayerActivity.java`: same extras as the web player — back/title bar, Fit/Crop/Stretch, speed cycle, rotation mode (Auto/Land/Port/Sensor), PiP, Lock (tap-to-unlock), swipe right-half = volume, left-half = brightness, double-tap ±10 s, HUD.
+- `lib/mediastore.ts` + `ui/MediaViews.tsx`: thumbnails were only made for items added/changed in the current scan (older library rows never got any). Now `requestThumb` creates them when a card scrolls into view, and each scan back-fills all videos without a thumbnail.
+- Web test (Playwright): normal H.264 plays without false alarm; 10-bit HEVC file shows the new error. Java parse-checked only (real compile in CI; if the native-player compile fails the CI fallback build drops the native player). Not tested on a phone.
+
+### Patch 28 — Real file rename on the phone
+- Native `renameMedia` (MediaStore DISPLAY_NAME). Android 11+: system write-permission dialog (`createWriteRequest`), then the rename; Android 8–10: direct update, may be refused for files other apps created (clear message shown).
+- Library → select 1 item → Rename: for device-scanned files it now renames the actual file (extension kept automatically); web-picked files still rename the library name only (sheet text says which).
+- Not done: real folder move (still library-virtual). Java only parse-checked; not tested on a phone. Library key is MediaStore id so history/favorites/resume survive the rename.

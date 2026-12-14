@@ -37,6 +37,7 @@ public class MainActivity extends BridgeActivity {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == HccMediaStorePlugin.REQ_TRASH) HccMediaStorePlugin.onTrashResult(resultCode);
+        if (requestCode == HccMediaStorePlugin.REQ_RENAME) HccMediaStorePlugin.onRenameResult(this, resultCode);
     }
 
     @Override

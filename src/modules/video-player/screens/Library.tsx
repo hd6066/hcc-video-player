@@ -14,7 +14,9 @@ import { hasPin, useSecurity } from '../lib/security';
 import { nav, q, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
-import { mediaStoreAvailable, scanDevice, trashDeviceMedia } from '../lib/mediastore';
+import { mediaStoreAvailable, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
+import { Capacitor } from '@capacitor/core';
+import { extOf } from '../lib/util';
 
 export function useDeviceScan() {
   const [available, setAvailable] = useState(false);
@@ -243,11 +245,28 @@ export function PlaylistPicker({ open, onClose, keys }: { open: boolean; onClose
 
 function RenameSheet({ item, onClose }: { item: MediaItem | null; onClose: () => void }) {
   const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const real = !!item && item.source === 'mediastore' && Capacitor.isNativePlatform();
   return (
-    <Sheet open={!!item} onClose={onClose} title="Rename (library name)">
+    <Sheet open={!!item} onClose={onClose} title={real ? 'Rename file' : 'Rename (library name)'}>
       <input className="input mb-2" defaultValue={item?.name} onChange={(e) => setV(e.target.value)} />
-      <p className="mb-3 text-xs text-muted">Changes the name shown in this app. Renaming the actual file on the device needs native file access (not available on web).</p>
-      <button className="btn btn-primary w-full" onClick={async () => { if (item && v.trim()) await db.media.update(item.key, { name: v.trim() }); onClose(); }}>Save</button>
+      <p className="mb-3 text-xs text-muted">{real
+        ? 'Renames the actual file on your phone. Android will ask for permission once. Keep the extension (for example .mp4).'
+        : 'Changes the name shown in this app only. Files picked in the browser cannot be renamed on the device.'}</p>
+      <button className="btn btn-primary w-full" disabled={busy} onClick={async () => {
+        const name = v.trim() || item?.name || '';
+        if (!item || !name) { onClose(); return; }
+        if (!real) { await db.media.update(item.key, { name }); onClose(); return; }
+        setBusy(true);
+        try {
+          const ext = item.ext ? `.${item.ext}` : '';
+          const full = ext && !name.toLowerCase().endsWith(ext.toLowerCase()) && !/\.[a-z0-9]{2,4}$/i.test(name) ? name + ext : name;
+          const final = await renameDeviceMedia(item.key, full);
+          await db.media.update(item.key, { name: final, ext: extOf(final) });
+          toast('File renamed on the phone');
+        } catch (e) { toast((e as Error).message || 'Rename failed', 5000); }
+        setBusy(false); onClose();
+      }}>{busy ? 'Renaming…' : 'Save'}</button>
     </Sheet>
   );
 }

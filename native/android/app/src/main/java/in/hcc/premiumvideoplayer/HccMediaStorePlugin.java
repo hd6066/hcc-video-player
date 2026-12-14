@@ -431,6 +431,77 @@ public class HccMediaStorePlugin extends Plugin {
         }
     }
 
+    /* ---------- Rename the real file (MediaStore DISPLAY_NAME). Android 11+: system write-permission dialog first. ---------- */
+    static final int REQ_RENAME = 7312;
+    private static PluginCall pendingRename;
+    private static Uri renameUri;
+    private static String renameTo;
+
+    private static boolean doRename(android.content.Context c) {
+        try {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, renameTo);
+            return c.getContentResolver().update(renameUri, v, null, null) > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static void onRenameResult(android.content.Context c, int resultCode) {
+        PluginCall call = pendingRename;
+        pendingRename = null;
+        if (call == null) return;
+        if (resultCode != android.app.Activity.RESULT_OK) {
+            call.reject("Rename was not allowed.");
+            return;
+        }
+        if (doRename(c)) {
+            JSObject o = new JSObject();
+            o.put("ok", true);
+            o.put("name", renameTo);
+            call.resolve(o);
+        } else {
+            call.reject("Android refused to rename this file.");
+        }
+    }
+
+    @PluginMethod
+    public void renameMedia(PluginCall call) {
+        try {
+            Long id = call.getLong("id");
+            String name = call.getString("name", "");
+            if (id == null || name == null) {
+                call.reject("id and name required");
+                return;
+            }
+            name = name.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+            if (name.isEmpty() || name.startsWith(".")) {
+                call.reject("Invalid file name.");
+                return;
+            }
+            Uri base = "audio".equals(call.getString("kind", "video")) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            renameUri = ContentUris.withAppendedId(base, id);
+            renameTo = name;
+            if (Build.VERSION.SDK_INT >= 30) {
+                List<Uri> uris = new ArrayList<Uri>();
+                uris.add(renameUri);
+                PendingIntent pi = MediaStore.createWriteRequest(getContext().getContentResolver(), uris);
+                pendingRename = call;
+                getActivity().startIntentSenderForResult(pi.getIntentSender(), REQ_RENAME, null, 0, 0, 0);
+            } else if (doRename(getContext())) {
+                JSObject o = new JSObject();
+                o.put("ok", true);
+                o.put("name", name);
+                call.resolve(o);
+            } else {
+                call.reject("This Android version only lets the app that created a file rename it.");
+            }
+        } catch (Exception e) {
+            pendingRename = null;
+            call.reject("Could not rename: " + e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void immersive(PluginCall call) {
         final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));

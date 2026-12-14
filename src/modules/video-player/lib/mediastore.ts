@@ -17,6 +17,7 @@ interface Plugin {
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
   immersive(o: { on: boolean }): Promise<void>;
+  renameMedia(o: { kind: string; id: number; name: string }): Promise<{ ok: boolean; name: string }>;
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
@@ -91,7 +92,7 @@ export function scanDevice(opts: { interactive: boolean; onStatus?: (s: string) 
         const stale = gone.filter((k) => !live.has(k));
         if (stale.length) { await removeMedia(stale); removed = stale.length; }
       }
-      void makeThumbs(rows.filter((r) => r.kind === 'video' && !r.thumb));
+      void fillMissingThumbs();
       return { added, updated, removed, total: items.length };
     } catch (e) {
       opts.onStatus?.((e as Error).message);
@@ -101,12 +102,16 @@ export function scanDevice(opts: { interactive: boolean; onStatus?: (s: string) 
   return running;
 }
 
-async function makeThumbs(list: MediaItem[]) {
-  let i = 0;
-  const worker = async () => {
-    while (i < list.length) {
-      const m = list[i++];
+const thumbTried = new Set<string>();
+let thumbQ: MediaItem[] = [];
+let thumbWorkers = 0;
+async function thumbWorker() {
+  thumbWorkers++;
+  try {
+    while (thumbQ.length) {
+      const m = thumbQ.shift() as MediaItem;
       const id = Number(m.key.split(':')[2]);
+      if (!id) continue;
       try {
         const { data } = await P.thumb({ id, size: 320 });
         if (!data) continue;
@@ -115,8 +120,21 @@ async function makeThumbs(list: MediaItem[]) {
         await db.media.update(m.key, { thumb: new Blob([u8], { type: 'image/jpeg' }) });
       } catch { /* no thumbnail for this file */ }
     }
-  };
-  await Promise.all([worker(), worker(), worker()]);
+  } finally { thumbWorkers--; }
+}
+/** Ask for one thumbnail now (called when a card scrolls into view). Front of the queue so visible cards fill first. */
+export function requestThumb(m: MediaItem) {
+  if (m.thumb || m.kind !== 'video' || m.source !== 'mediastore' || !Capacitor.isNativePlatform() || thumbTried.has(m.key)) return;
+  thumbTried.add(m.key);
+  thumbQ.unshift(m);
+  while (thumbWorkers < 3) void thumbWorker();
+}
+/** After a scan: every video that still has no thumbnail (older scans never made them), newest first, in the background. */
+async function fillMissingThumbs() {
+  const all = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video' && !m.thumb).toArray();
+  all.sort((a, b) => b.addedAt - a.addedAt);
+  for (const m of all) { if (!thumbTried.has(m.key)) { thumbTried.add(m.key); thumbQ.push(m); } }
+  while (thumbWorkers < 3 && thumbQ.length) void thumbWorker();
 }
 
 /** Launch-time silent scan: only if enabled, available and the permission was already granted. */
@@ -133,4 +151,12 @@ export async function trashDeviceMedia(keys: string[]): Promise<boolean> {
   const items = keys.map((k) => k.split(':')).filter((p) => p[0] === 'ms' && p[2]).map((p) => ({ kind: p[1], id: Number(p[2]) }));
   if (!items.length) return false;
   return !!(await P.trashMedia({ items })).ok;
+}
+
+/** Renames the real file on the device (system permission dialog on Android 11+). Returns the final file name, or throws with a readable reason. */
+export async function renameDeviceMedia(key: string, name: string): Promise<string> {
+  const p = key.split(':');
+  if (p[0] !== 'ms' || !p[2]) throw new Error('Only files found by the device scan can be renamed on the phone.');
+  const r = await P.renameMedia({ kind: p[1], id: Number(p[2]), name });
+  return r.name;
 }
