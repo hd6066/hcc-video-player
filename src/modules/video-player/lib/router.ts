@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 let base = '';
 export const configureRouter = (o: { base?: string }) => { base = o.base ?? ''; };
 
+export const currentPath = () => current();
 function current(): string {
   const h = location.hash.replace(/^#/, '');
   const p = h.startsWith(base) ? h.slice(base.length) : '';

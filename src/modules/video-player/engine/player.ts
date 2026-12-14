@@ -15,7 +15,7 @@ import type { AspectMode, Cue, MediaItem } from '../types';
 
 export interface TrackInfo { id: number; label: string; lang?: string }
 export interface SubInfo { id: string; name: string; lang: string; embedded?: boolean }
-export interface PError { title: string; detail: string; relink?: boolean; retry?: boolean }
+export interface PError { title: string; detail: string; relink?: boolean; retry?: boolean; code?: 'novideo' }
 
 export interface PState {
   key: string | null; item: MediaItem | null; mode: 'closed' | 'full' | 'mini';
@@ -53,6 +53,10 @@ class Player {
   private fx: AudioFx | null = null;
   private embTracks: TextTrack[] = [];
   private retries = 0;
+  private noPicChecked = false;
+  private frames = 0;
+  /** Set by the app: called when audio plays but the web engine cannot decode the picture (HEVC, 10-bit, odd encodes). */
+  onNoPicture: ((it: MediaItem) => void) | null = null;
   private lastSave = 0;
   private lastTick = 0;
   private abRaf = 0;
@@ -76,6 +80,8 @@ class Player {
     (v as Any).disablePictureInPicture = false;
     v.style.cssText = 'width:100%;height:100%;background:#000';
     this.video = v;
+    // hide Android WebView's grey default poster (play icon in an oval) - it shows when no picture is decoded
+    v.poster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     this.bind(v);
     return v;
   }
@@ -120,9 +126,32 @@ class Player {
     if (st.introS != null && st.introE != null && v.currentTime >= st.introS && v.currentTime < st.introE - 0.5 && getSettings().playback.autoSkipIntro) {
       v.currentTime = st.introE;
     }
+    this.checkPicture();
     const now = Date.now();
     if (now - this.lastSave > 5000) { void this.savePos(false); }
     if (this.lastTick && st.playing) { /* learning tracked in savePos */ }
+  }
+
+  private watchFrames() {
+    const v = this.video as Any;
+    if (!v.requestVideoFrameCallback) return;
+    const tok = this.openToken;
+    const cb = () => { if (tok !== this.openToken) return; this.frames++; };
+    v.requestVideoFrameCallback(cb);
+  }
+
+  /** Audio runs but no video frame was ever presented -> the picture cannot be decoded by the WebView. */
+  private checkPicture() {
+    const v = this.video as Any, st = this.state, it = st.item;
+    if (this.noPicChecked || !it || it.kind !== 'video' || st.audioOnly || st.live || !st.playing || document.hidden) return;
+    if (v.currentTime < 2.5 || v.paused || v.seeking) return;
+    this.noPicChecked = true;
+    const noSize = !v.videoWidth;
+    const noFrames = !!v.requestVideoFrameCallback && this.frames === 0;
+    if (!noSize && !noFrames) return;
+    v.pause();
+    this.set({ playing: false, error: { code: 'novideo', title: "Picture can't be decoded here", detail: 'The sound plays but this video\'s picture is not supported by the built-in web engine (often HEVC / 10-bit / HDR). The native player can usually play it.' } });
+    try { this.onNoPicture?.(it); } catch { /* ignore */ }
   }
 
   private abLoop() {
@@ -220,6 +249,7 @@ class Player {
       sleepAt: this.state.sleepAt, sleepEnd: this.state.sleepEnd, introS: skip?.introS ?? null, introE: skip?.introE ?? null, outroS: skip?.outroS ?? null,
       audioOnly: item.kind === 'audio', vid: this.state.vid + 1, brightness: this.state.brightness,
     });
+    this.noPicChecked = false; this.frames = 0; this.watchFrames();
     v.defaultPlaybackRate = this.state.speed; v.playbackRate = this.state.speed; v.volume = clamp(s.audio.volume, 0, 1);
     (v as Any).preservesPitch = true;
 

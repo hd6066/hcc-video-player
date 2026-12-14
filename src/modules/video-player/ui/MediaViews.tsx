@@ -8,6 +8,7 @@ import type { MediaItem } from '../types';
 import { player } from '../engine/player';
 import { playNative, shouldUseNative } from '../lib/nativePlay';
 import { nav, useKept } from '../lib/router';
+import { requestThumb } from '../lib/mediastore';
 
 export async function openMedia(m: MediaItem, queue: string[]) {
   if (await shouldUseNative(m) && (await playNative(m))) return; // MKV/TS/FLV on Android: native Media3 screen
@@ -19,8 +20,8 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
   const ref = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string>();
   useEffect(() => {
-    const el = ref.current; if (!el || !m.thumb) return;
-    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { setSrc(thumbUrl(m.key, m.thumb)); io.disconnect(); } }, { rootMargin: '200px' });
+    const el = ref.current; if (!el) return;
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { if (m.thumb) setSrc(thumbUrl(m.key, m.thumb)); else requestThumb(m); io.disconnect(); } }, { rootMargin: '200px' });
     io.observe(el);
     return () => io.disconnect();
   }, [m.key, m.thumb]);

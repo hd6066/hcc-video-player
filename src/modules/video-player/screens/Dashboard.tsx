@@ -5,7 +5,8 @@ import { db } from '../db';
 import { Screen } from '../ui/ui';
 import { Thumb, openMedia } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
-import { fmtSize } from '../lib/util';
+import { fmtSize, download } from '../lib/util';
+import { toast } from '../lib/toast';
 import type { MediaItem } from '../types';
 
 const DAY = 86400000;
@@ -95,6 +96,13 @@ export default function Dashboard() {
     const plays = data.history.length;
     return { week, prev, all, streak, best, bars, cells, maxCell, hours, top, vids, auds, size, fin, prog, favs, plays, today: sec(0) };
   }, [data, range]);
+
+  const exportCsv = () => {
+    if (!data) return;
+    const rows = ['day,minutes', ...[...data.daily].sort((a, b) => a.day.localeCompare(b.day)).map((d) => `${d.day},${(d.seconds / 60).toFixed(1)}`)];
+    download(new Blob([rows.join('\n')], { type: 'text/csv' }), 'hcc-watch-time.csv');
+    toast('Exported hcc-watch-time.csv');
+  };
 
   if (!m) return <Screen title="Dashboard"><div className="py-16 text-center text-sm text-muted">Loading…</div></Screen>;
 
@@ -231,6 +239,7 @@ export default function Dashboard() {
           </div>
         </div>
       </Card>
+      <button onClick={exportCsv} className="mx-auto mb-3 block rounded-full bg-surface px-4 py-2 text-xs text-secondary active:scale-95">Export watch time (CSV)</button>
       <p className="px-2 pb-2 text-center text-[11px] text-muted">Stats sirf is device par store hote hain. Private videos aur Private mode count nahi hote.</p>
     </Screen>
   );

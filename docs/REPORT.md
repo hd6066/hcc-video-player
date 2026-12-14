@@ -143,3 +143,8 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - `MainActivity.onTrimMemory` → web event `hcclowmemory` → thumbnail object-URL cache is freed (playback untouched). Thumbnails reload on demand.
 - Multi-window was already enabled in the manifest (`resizeableActivity`). Web layout checked at split-screen sizes 412×380 and 700×320: no horizontal overflow, player controls usable (bottom bar scrolls). Real multi-window on a phone: not tested.
 - Still not done: Chromecast/DLNA, real folder move, Study Hub/Smart Quiz bridge, AI deployment, system-wide floating overlay.
+
+### Patch 31 — Android Back button stays inside the app
+- Report: on the phone, Back from a Settings option / inner page left the app to the phone's home screen.
+- New dependency `@capacitor/app` (^6.0.3). `lib/backButton.ts` takes over the hardware/gesture Back: closes an open sheet first, else `history.back()` one step; if there is no earlier page (app opened directly on it) it goes to the parent page (`/settings/x` → `/settings` → `/`); on Home the first press shows "Press back again to exit", the second exits. Locked player screen ignores Back.
+- Web behaviour unchanged (Playwright back/scroll/sheet test re-run OK). The Android path is native-only and NOT tested on a phone; CI must sync the new plugin (`npm install` + `cap sync` already run).
