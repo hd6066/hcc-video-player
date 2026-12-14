@@ -114,45 +114,82 @@ export function useThumbProgress() {
 }
 let thumbQ: MediaItem[] = [];
 let thumbWorkers = 0;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/* ---- background-work safety ----
+ * Creating ~1400 thumbnails used to flood the UI thread (every saved thumbnail re-ran every list query) and froze the app on
+ * the splash screen. Now: ONE worker, thumbnails are saved in batches, work pauses while a video plays or the app is hidden,
+ * and if the previous launch froze, background work stays paused ("safe mode") until the user resumes it. */
+let safe = false;
+const safeSubs = new Set<() => void>();
+export const isSafeMode = () => safe;
+export function useSafeMode() { return useSyncExternalStore((f) => { safeSubs.add(f); return () => { safeSubs.delete(f); }; }, () => safe); }
+/** Called once at startup. The flag is removed after 6 healthy seconds; if it is still set on the next start, the last run froze. */
+export function bootGuard() {
+  try {
+    safe = localStorage.getItem('hcc.boot') === '1';
+    localStorage.setItem('hcc.boot', '1');
+    setTimeout(() => { try { localStorage.removeItem('hcc.boot'); } catch { /* storage unavailable */ } }, 6000);
+  } catch { safe = false; }
+  safeSubs.forEach((f) => f());
+}
+export function leaveSafeMode() { safe = false; safeSubs.forEach((f) => f()); void fillMissingThumbs(); }
+/** The app sets this: background work waits while it returns false (video playing, app hidden). */
+export let backgroundGate: () => boolean = () => !document.hidden;
+export const setBackgroundGate = (f: () => boolean) => { backgroundGate = f; };
+
 async function thumbWorker() {
   thumbWorkers++;
+  const pending: [string, Blob][] = [];
+  const flush = async () => {
+    if (!pending.length) return;
+    const batch = pending.splice(0, pending.length);
+    try { await db.transaction('rw', db.media, async () => { for (const [k, thumb] of batch) await db.media.update(k, { thumb }); }); } catch { /* row removed meanwhile */ }
+  };
   try {
     while (thumbQ.length) {
+      if (safe || !backgroundGate()) { await flush(); await sleep(1500); if (safe) break; continue; }
       const m = thumbQ.shift() as MediaItem;
       const id = Number(m.key.split(':')[2]);
       if (!id) { thumbDone++; continue; }
       try {
-        const { data } = await P.thumb({ id, size: 320 });
-        if (!data) { thumbDone++; continue; }
-        const bin = atob(data); const u8 = new Uint8Array(bin.length);
-        for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
-        await db.media.update(m.key, { thumb: new Blob([u8], { type: 'image/jpeg' }) });
+        const { data } = await P.thumb({ id, size: 240 });
+        if (data) {
+          const bin = atob(data); const u8 = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+          pending.push([m.key, new Blob([u8], { type: 'image/jpeg' })]);
+        }
       } catch { /* no thumbnail for this file */ }
-      thumbDone++; if (thumbDone % 5 === 0) thumbEmit();
+      thumbDone++;
+      if (pending.length >= 24) await flush();
+      if (thumbDone % 8 === 0) thumbEmit();
+      await sleep(60); // let the UI thread breathe between files
     }
-  } finally { thumbWorkers--; if (!thumbWorkers) { thumbTotal = 0; thumbDone = 0; } thumbEmit(); }
+  } finally { await flush(); thumbWorkers--; if (!thumbWorkers) { thumbTotal = 0; thumbDone = 0; thumbQ = []; } thumbEmit(); }
 }
-/** Ask for one thumbnail now (called when a card scrolls into view). Front of the queue so visible cards fill first. */
+/** Ask for one thumbnail soon (a card scrolled into view). Goes to the front of the queue so visible cards fill first. */
 export function requestThumb(m: MediaItem) {
-  if (m.thumb || m.kind !== 'video' || m.source !== 'mediastore' || !Capacitor.isNativePlatform() || thumbTried.has(m.key)) return;
+  if (safe || m.thumb || m.kind !== 'video' || m.source !== 'mediastore' || !Capacitor.isNativePlatform() || thumbTried.has(m.key)) return;
   thumbTried.add(m.key);
   thumbQ.unshift(m); thumbTotal++;
-  while (thumbWorkers < 3) void thumbWorker();
+  if (!thumbWorkers) void thumbWorker();
 }
-/** After a scan: every video that still has no thumbnail (older scans never made them), newest first, in the background. */
 /** Forget earlier failures and create every missing thumbnail again (Storage → Rebuild thumbnails). */
 export async function rebuildThumbs() { thumbTried.clear(); await fillMissingThumbs(); }
+/** After a scan: every video that still has no thumbnail, newest first, slowly in the background (starts after a short pause). */
 async function fillMissingThumbs() {
+  if (safe) return;
+  await sleep(4000);
   const all = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video' && !m.thumb).toArray();
   all.sort((a, b) => b.addedAt - a.addedAt);
   for (const m of all) { if (!thumbTried.has(m.key)) { thumbTried.add(m.key); thumbQ.push(m); thumbTotal++; } }
   thumbEmit();
-  while (thumbWorkers < 3 && thumbQ.length) void thumbWorker();
+  if (!thumbWorkers && thumbQ.length) void thumbWorker();
 }
 
 /** Launch-time silent scan: only if enabled, available and the permission was already granted. */
 export async function autoScan(): Promise<void> {
-  if (!getSettings().library.autoScan) return;
+  if (!getSettings().library.autoScan || safe) return;
   const last = Number(localStorage.getItem('hcc.lastScan') ?? 0);
   if (Date.now() - last < 5 * 60_000) return;
   const r = await scanDevice({ interactive: false });

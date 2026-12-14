@@ -4,7 +4,7 @@ import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, M
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
-import { useThumbProgress } from '../lib/mediastore';
+import { leaveSafeMode, useSafeMode, useThumbProgress } from '../lib/mediastore';
 import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
 import { useSettings } from '../settings';
@@ -52,6 +52,7 @@ export default function Home() {
   const pos = usePositions();
   const today = useLiveQuery(async () => (await db.daily.get(new Date().toISOString().slice(0, 10)))?.seconds ?? 0, [], 0);
   const [tDone, tTotal] = useThumbProgress();
+  const safeMode = useSafeMode();
   const resume = cont[0];
   const rp = resume ? pos.get(resume.key) : undefined;
   const [upd, setUpd] = useState<UpdateInfo | null>(null);
@@ -75,6 +76,7 @@ export default function Home() {
         {cfg.edu.enabled && cfg.admin.features.edu && tile(<GraduationCap />, 'Learning', () => nav('/learning'))}
       </div>
       {upd && <button onClick={() => nav('/settings/update')} className="mb-3 flex w-full items-center justify-between rounded-xl bg-primary/20 px-3 py-2.5 text-left text-sm"><span>New version available (build {upd.build})</span><span className="text-secondary">Update</span></button>}
+      {safeMode && <div className="mb-3 rounded-2xl bg-amber-500/15 px-3 py-2 text-xs text-amber-200">Safe mode: the last start froze, so device scan and thumbnails are paused.<button className="ml-2 rounded-full bg-amber-500/30 px-3 py-1 font-semibold text-white" onClick={() => leaveSafeMode()}>Resume</button></div>}
       {tTotal > 0 && <div className="mb-3 rounded-2xl bg-surface px-3 py-2 text-xs text-muted">Creating video thumbnails… {tDone}/{tTotal}<div className="mt-1.5 h-1 rounded-full bg-surface2"><div className="h-full rounded-full bg-secondary transition-all" style={{ width: `${(tDone / tTotal) * 100}%` }} /></div></div>}
       <button onClick={() => nav('/dashboard')} className="mb-4 flex w-full items-center gap-3 rounded-2xl p-3 text-left active:scale-[0.99]" style={{ background: 'linear-gradient(135deg,#078F70,#0b5e4c)' }}>
         <LayoutDashboard size={22} />

@@ -153,3 +153,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Settings: search box on top (`screens/settingsIndex.ts`, ~65 settings with extra keywords); tapping a result opens that settings page. Web test OK.
 - Self-test: "Test: video thumbnails" reports how many device videos have a picture and what the native thumbnail call returns for one (OK / EMPTY / ERROR) — to find why thumbnails stay empty on a phone.
 - Note: the CI build of patches 25–31 failed (stale `engine/player.ts` in the repo); `catchup-all-patch.zip` carries the complete current source.
+
+### Patch 33 — App froze on the splash screen after update / after a device scan (urgent)
+- Cause (from the report): after the update the library had ~1400 videos without thumbnails; launch auto-scan started 3 parallel thumbnail workers that saved every thumbnail separately, so every save re-ran all live list queries → UI thread saturated (splash never finished; after "Clear storage" the first scan caused the same freeze).
+- Fix: one thumbnail worker (240 px), batched DB writes (24 per transaction), 60 ms pause per file, work pauses while a video plays or the app is hidden, auto-scan starts 3 s after the UI is up, thumbnails start 4 s after a scan.
+- Safe mode: `bootGuard()` sets a flag at start and removes it after 6 healthy seconds; if the flag is still set at the next start (the last run froze), device scan + thumbnails stay paused and Home shows "Safe mode … Resume". Web-tested (flag cleared after 6 s; simulated freeze shows banner; Resume hides it).
+- Not verified on the phone (the freeze itself only happens with the real 1400-video library).

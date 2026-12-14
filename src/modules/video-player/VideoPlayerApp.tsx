@@ -14,6 +14,7 @@ import { PinPad } from './ui/PinPad';
 import { Toasts } from './ui/ui';
 import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer } from './engine/player';
+import { setBackgroundGate } from './lib/mediastore';
 import { initBackButton } from './lib/backButton';
 import { clearThumbCache } from './lib/files';
 import { getSettings } from './settings';
@@ -93,6 +94,7 @@ export function VideoPlayerApp() {
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
 
   useEffect(() => initBackButton(), []);
+  useEffect(() => { setBackgroundGate(() => !document.hidden && !player.state.playing); }, []);
 
   useEffect(() => {
     // low-memory signal from Android: free what can be rebuilt (thumbnail object URLs); playback keeps running
