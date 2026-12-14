@@ -113,3 +113,9 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 - While in PiP the video fills the small window (`PlayerHost`), controls/mini UI hidden.
 - Native Media3 player (`NativePlayerActivity`): PiP on Home, controller hidden in PiP, no pause on stop while in PiP; manifest gets `supportsPictureInPicture`.
 - Java only parse-checked locally; real compile in CI. NOT tested on a real phone. Needs Android 8+; some phones need "Picture-in-picture" allowed in App info → Special access. Web: no PiP from the app UI (browser limits unchanged).
+
+### Patch 26 — Back button remembers where you were
+- `lib/router.ts`: distinguishes Back from forward navigation; `useKept` (screen state kept across Back), `useBackGuard` (hardware/gesture Back closes sheets & clears selection first), `nav()` ignores taps on the current screen, `back()` falls home when there is no history.
+- `ui/ui.tsx`: every `Screen` restores its scroll position on Back (`scrollMem`); every `Sheet` closes with Back.
+- Library: search text/box, "load more" page count kept; selection mode exits on Back. Browse: playlist picker selection same.
+- Web (Playwright): Folders → F0 → scroll 900px → other tab → Back = same folder at scroll 900; Back closes Sort sheet without leaving the page; search text kept. Android hardware Back uses the same WebView history, but is not yet tested on a phone.

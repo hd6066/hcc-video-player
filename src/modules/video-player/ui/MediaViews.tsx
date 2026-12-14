@@ -7,7 +7,7 @@ import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
 import { player } from '../engine/player';
 import { playNative, shouldUseNative } from '../lib/nativePlay';
-import { nav } from '../lib/router';
+import { nav, useKept } from '../lib/router';
 
 export async function openMedia(m: MediaItem, queue: string[]) {
   if (await shouldUseNative(m) && (await playNative(m))) return; // MKV/TS/FLV on Android: native Media3 screen
@@ -49,9 +49,10 @@ export interface BrowserProps {
 const PAGE = 60;
 /** Renders a long list in pages: 60 rows first, more as the end sentinel scrolls into view. Keeps big libraries light on low-end phones. */
 function usePaged<T extends { key: string }>(all: T[]) {
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useKept('limit', PAGE);
   const first = all[0]?.key;
-  useEffect(() => setLimit(PAGE), [first]);
+  const firstRun = useRef(true);
+  useEffect(() => { if (firstRun.current) { firstRun.current = false; return; } setLimit(PAGE); }, [first]);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = end.current; if (!el || limit >= all.length) return;

@@ -1,9 +1,20 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
-import { back } from '../lib/router';
+import { back, justWentBack, scrollMem, useBackGuard } from '../lib/router';
 import { useToasts } from '../lib/toast';
 
 export function Screen({ title, children, actions, onBack, noBack }: { title: string; children: ReactNode; actions?: ReactNode; onBack?: () => void; noBack?: boolean }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current; if (!el) return;
+    const key = location.hash;
+    const want = justWentBack() ? scrollMem.get(key) : undefined;
+    let raf = 0, tries = 0;
+    if (want) { const tick = () => { el.scrollTop = want; if (Math.abs(el.scrollTop - want) > 2 && tries++ < 60) raf = requestAnimationFrame(tick); }; tick(); }
+    const on = () => { scrollMem.set(key, el.scrollTop); if (scrollMem.size > 200) scrollMem.delete(scrollMem.keys().next().value as string); };
+    el.addEventListener('scroll', on, { passive: true });
+    return () => { cancelAnimationFrame(raf); el.removeEventListener('scroll', on); };
+  }, []);
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="safe-t flex items-center gap-2 px-3 pb-2 pt-3">
@@ -13,12 +24,13 @@ export function Screen({ title, children, actions, onBack, noBack }: { title: st
         <h1 className="flex-1 truncate text-lg font-semibold">{title}</h1>
         {actions}
       </header>
-      <div className="flex-1 overflow-y-auto px-3 pb-28">{children}</div>
+      <div ref={scroller} className="flex-1 overflow-y-auto px-3 pb-28">{children}</div>
     </div>
   );
 }
 
 export function Sheet({ open, onClose, title, children, tall, side }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; tall?: boolean; side?: boolean }) {
+  useBackGuard(open, onClose);
   if (!open) return null;
   return (
     <div className={`fixed inset-0 z-[90] flex items-end justify-center bg-black/60 ${side ? 'landscape:items-stretch landscape:justify-end' : ''}`} onClick={onClose}>

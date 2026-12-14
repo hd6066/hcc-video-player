@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
@@ -11,7 +11,7 @@ import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type I
 import { toast } from '../lib/toast';
 import { fmtTime } from '../lib/util';
 import { hasPin, useSecurity } from '../lib/security';
-import { nav, q, useRoute } from '../lib/router';
+import { nav, q, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
 import { mediaStoreAvailable, scanDevice, trashDeviceMedia } from '../lib/mediastore';
@@ -49,9 +49,10 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const lib = cfg.library;
   const route = useRoute();
   const folder = route.query.get('f');
-  const [search, setSearch] = useState('');
-  const [showSearch, setShowSearch] = useState(false);
+  const [search, setSearch] = useKept('search', '');
+  const [showSearch, setShowSearch] = useKept('showSearch', false);
   const [sel, setSel] = useState<Set<string>>(new Set());
+  useBackGuard(sel.size > 0, () => setSel(new Set()));
   const [sort, setSortOpen] = useState(false);
   const [pl, setPl] = useState(false);
   const [rename, setRename] = useState<MediaItem | null>(null);
@@ -136,6 +137,11 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button className="btn btn-primary flex-1" onClick={addFiles}><FilePlus2 size={16} />Add files</button>
           <button className="btn btn-ghost flex-1" onClick={addFolder}><FolderPlus size={16} />Add folder</button>
         </div>)}
+      {mode !== 'all' && !selecting && shown.length > 0 && (
+        <div className="mb-3 flex gap-2">
+          <button className="btn btn-primary flex-1" onClick={() => openMedia(shown[0], queue)}><Play size={16} />Play all ({shown.length})</button>
+          <button className="btn btn-ghost flex-1" onClick={() => { const sh = [...shown].sort(() => Math.random() - 0.5); openMedia(sh[0], sh.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
+        </div>)}
       {raw === undefined ? null : items.length === 0 ? (
         <Empty text={mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
@@ -145,6 +151,11 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
       </>}
 
+      {selecting && mode === 'favorites' && (
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+          <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
+          <button aria-label="Remove from favorites" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = 0; }); toast(`${keys.length} removed from Favorites`); clear(); }}><Heart size={20} />Remove from favorites</button>
+        </div>)}
       {selecting && mode === 'continue' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
@@ -158,7 +169,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from history" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await removeFromHistory(keys); toast(`${keys.length} removed from Recently played`); clear(); }}><Trash2 size={20} />Remove from history</button>
         </div>)}
-      {selecting && mode !== 'recent' && mode !== 'continue' && (
+      {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
