@@ -1,7 +1,10 @@
 package in.hcc.premiumvideoplayer;
 
 import android.app.PictureInPictureParams;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,7 +25,7 @@ public class MainActivity extends BridgeActivity {
         super.onUserLeaveHint();
         if (HccMediaStorePlugin.autoPip && Build.VERSION.SDK_INT >= 26) {
             try {
-                enterPictureInPictureMode(HccMediaStorePlugin.pipParams());
+                if (!isInPictureInPictureMode()) enterPictureInPictureMode(HccMediaStorePlugin.pipParams(this));
             } catch (Exception ignored) {
                 // PiP not allowed right now
             }
@@ -40,5 +43,36 @@ public class MainActivity extends BridgeActivity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         HccMediaStorePlugin.dispatchPip(isInPictureInPictureMode);
+        if (isInPictureInPictureMode) {
+            if (pipReceiver == null) {
+                pipReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context c, Intent i) {
+                        String a = i.getStringExtra("a");
+                        if (a != null) HccMediaStorePlugin.dispatchPipAction(a);
+                    }
+                };
+                IntentFilter f = new IntentFilter(HccMediaStorePlugin.PIP_ACTION);
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+                else registerReceiver(pipReceiver, f);
+            }
+        } else {
+            dropPipReceiver();
+        }
+    }
+
+    private BroadcastReceiver pipReceiver;
+
+    private void dropPipReceiver() {
+        if (pipReceiver != null) {
+            try { unregisterReceiver(pipReceiver); } catch (Exception ignored) { /* already gone */ }
+            pipReceiver = null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        dropPipReceiver();
+        super.onDestroy();
     }
 }

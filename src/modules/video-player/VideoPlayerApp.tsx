@@ -4,6 +4,7 @@ import Home from './screens/Home';
 import { Library } from './screens/Library';
 import { Duplicates, Folders, PlaylistDetail, Playlists, QueueScreen } from './screens/Browse';
 import { Compare, Downloads, Info, Learning, Network, Private } from './screens/Tools';
+import { PipManager } from './ui/PipManager';
 import Dashboard from './screens/Dashboard';
 import { SettingsRouter } from './screens/Settings';
 import { PlayerHost } from './ui/PlayerHost';
@@ -115,6 +116,7 @@ export function VideoPlayerApp() {
   return (
     <div className="relative h-full overflow-hidden bg-bg">
       <PlayerHost />
+      <PipManager />
       <Boundary>
         <div className={fullPlayer ? '' : 'h-full overflow-y-auto pb-24'}><Routes /></div>
       </Boundary>

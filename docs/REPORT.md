@@ -99,3 +99,17 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 - Widgets: hero (today vs daily goal ring, week total, vs-last-week %, streak, goal stepper), stat tiles, 7/30-day bars (tap for value, table view), 12-week heatmap, time-of-day plays, most-watched top 5, library donut + size.
 - Watch time (`daily`, `learning.watched`) is now recorded for all non-private, non-live playback, no longer only when Educational mode is on. New setting `dashboard.goalMin` (default 60). No DB schema change.
 - Web-tested with seeded data (no console errors). Day buckets use UTC dates (same as existing `todayStr`). Not yet verified on a real phone.
+
+### Patch 24 — Dashboard on Home + CSV export
+- Home: "Today X / goal min" card (progress bar) linking to `/dashboard`.
+- Dashboard: "Export watch time (CSV)" (day, minutes) — downloads on web; on Android WebView the download behaviour is untested.
+- Playwright: Home card → Dashboard → CSV download OK, no console errors.
+- Note: the draggable floating mini-player already exists (web, in-app only); system-wide floating overlay is not implemented.
+
+### Patch 25 — Picture-in-Picture over other apps
+- New `ui/PipManager.tsx` (app-level): auto-PiP now works from the full player AND the floating mini player (before: only while the full player screen was open). Removed the old effect from PlayerScreen.
+- PiP window has Back 10 s / Play-Pause / Forward 10 s buttons (RemoteActions → BroadcastReceiver in MainActivity → `pipAction` event → player). Play/pause icon syncs with state.
+- Android 12+: `setAutoEnterEnabled` (works with gesture-navigation Home swipe); Android 8–11: `onUserLeaveHint`.
+- While in PiP the video fills the small window (`PlayerHost`), controls/mini UI hidden.
+- Native Media3 player (`NativePlayerActivity`): PiP on Home, controller hidden in PiP, no pause on stop while in PiP; manifest gets `supportsPictureInPicture`.
+- Java only parse-checked locally; real compile in CI. NOT tested on a real phone. Needs Android 8+; some phones need "Picture-in-picture" allowed in App info → Special access. Web: no PiP from the app UI (browser limits unchanged).

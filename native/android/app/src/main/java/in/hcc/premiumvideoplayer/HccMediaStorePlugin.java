@@ -80,10 +80,34 @@ public class HccMediaStorePlugin extends Plugin {
         inst = this;
     }
 
-    static PictureInPictureParams pipParams() {
+    static boolean pipPlaying = true;
+    static final String PIP_ACTION = "in.hcc.premiumvideoplayer.PIP_ACTION";
+
+    private static android.app.RemoteAction pipAction(android.content.Context c, int icon, String title, String name, int req) {
+        Intent i = new Intent(PIP_ACTION).setPackage(c.getPackageName()).putExtra("a", name);
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(c, req, i, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        return new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(c, icon), title, title, pi);
+    }
+
+    static PictureInPictureParams pipParams(android.content.Context c) {
         double r = (double) pipW / (double) Math.max(1, pipH);
         r = Math.max(0.5, Math.min(2.3, r));
-        return new PictureInPictureParams.Builder().setAspectRatio(new Rational((int) Math.round(r * 1000), 1000)).build();
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational((int) Math.round(r * 1000), 1000));
+        java.util.ArrayList<android.app.RemoteAction> a = new java.util.ArrayList<>();
+        a.add(pipAction(c, android.R.drawable.ic_media_rew, "Back 10 seconds", "rew", 1));
+        a.add(pipAction(c, pipPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, pipPlaying ? "Pause" : "Play", "toggle", 2));
+        a.add(pipAction(c, android.R.drawable.ic_media_ff, "Forward 10 seconds", "ff", 3));
+        b.setActions(a);
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(autoPip);
+        return b.build();
+    }
+
+    static void dispatchPipAction(String name) {
+        if (inst != null) {
+            JSObject o = new JSObject();
+            o.put("action", name);
+            inst.notifyListeners("pipAction", o);
+        }
     }
 
     static void dispatchPip(boolean active) {
@@ -449,6 +473,12 @@ public class HccMediaStorePlugin extends Plugin {
         autoPip = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         pipW = call.getInt("w", 16);
         pipH = call.getInt("h", 9);
+        pipPlaying = Boolean.TRUE.equals(call.getBoolean("playing", true));
+        if (Build.VERSION.SDK_INT >= 26 && getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                try { getActivity().setPictureInPictureParams(pipParams(getActivity())); } catch (Exception ignored) { /* not allowed right now */ }
+            });
+        }
         call.resolve();
     }
 
@@ -461,7 +491,7 @@ public class HccMediaStorePlugin extends Plugin {
         pipW = call.getInt("w", 16);
         pipH = call.getInt("h", 9);
         try {
-            boolean ok = getActivity().enterPictureInPictureMode(pipParams());
+            boolean ok = getActivity().enterPictureInPictureMode(pipParams(getActivity()));
             if (ok) call.resolve();
             else call.reject("Android refused Picture-in-Picture");
         } catch (Exception e) {

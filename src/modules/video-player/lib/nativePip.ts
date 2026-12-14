@@ -18,13 +18,20 @@ export function hookPip() {
   hooked = true;
   P.addListener('pip', (e) => { active = !!e.active; ls.forEach((l) => l()); }).catch(() => { hooked = false; });
 }
+export function hookPipActions(on: (a: string) => void) {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let h: { remove: () => void } | null = null; let dead = false;
+  void (P as unknown as { addListener: (n: string, f: (e: { action: string }) => void) => Promise<{ remove: () => void }> })
+    .addListener('pipAction', (e) => on(e.action)).then((x) => { if (dead) x.remove(); else h = x; }).catch(() => 0);
+  return () => { dead = true; h?.remove(); };
+}
 export const usePipActive = () => useSyncExternalStore((l) => { ls.add(l); return () => ls.delete(l); }, () => active);
 
 export async function enterNativePip(w: number, h: number): Promise<boolean> {
   try { await P.enterPip({ w: w || 16, h: h || 9 }); return true; } catch { return false; }
 }
-export function setAutoPip(enabled: boolean, w: number, h: number) {
-  if (Capacitor.isNativePlatform()) void P.setAutoPip({ enabled, w: w || 16, h: h || 9 }).catch(() => 0);
+export function setAutoPip(enabled: boolean, w: number, h: number, playing = true) {
+  if (Capacitor.isNativePlatform()) void P.setAutoPip({ enabled, w: w || 16, h: h || 9, playing }).catch(() => 0);
 }
 
 let bg = false;

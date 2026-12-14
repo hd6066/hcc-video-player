@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.widget.Toast;
@@ -133,10 +134,37 @@ public class NativePlayerActivity extends Activity {
         finishWithResult();
     }
 
+    /** Home pressed while the video plays: shrink into Picture-in-Picture instead of stopping. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying()) {
+            try {
+                androidx.media3.common.VideoSize vs = player.getVideoSize();
+                int w = Math.max(1, vs.width), h = Math.max(1, vs.height);
+                double r = Math.max(0.5, Math.min(2.3, (double) w / h));
+                enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(new android.util.Rational((int) Math.round(r * 1000), 1000)).build());
+            } catch (Exception ignored) {
+                // PiP not allowed right now
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration cfg) {
+        super.onPictureInPictureModeChanged(inPip, cfg);
+        inPipMode = inPip;
+        if (view != null) view.setUseController(!inPip);
+    }
+
+    private boolean inPipMode = false;
+
     @Override
     protected void onStop() {
         super.onStop();
-        if (player != null) player.pause();
+        // in PiP the activity is stopped on some devices while the window is still visible: keep playing
+        if (player != null && !inPipMode && !isInPictureInPictureMode()) player.pause();
     }
 
     @Override

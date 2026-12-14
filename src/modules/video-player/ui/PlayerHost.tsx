@@ -4,11 +4,13 @@ import { player, usePlayer, useClock } from '../engine/player';
 import { activeCues } from '../lib/subs';
 import { useSettings } from '../settings';
 import { nav } from '../lib/router';
+import { usePipActive } from '../lib/nativePip';
 
 /** Owns the single <video> stage. Full mode fills the screen under the controls, mini mode is a draggable floating window,
  *  audio items show nothing here (MiniBar handles them). Playback continues while the user browses the app. */
 export function PlayerHost() {
   const st = usePlayer();
+  const pip = usePipActive();
   const host = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -42,19 +44,19 @@ export function PlayerHost() {
   const full = st.mode === 'full';
   const ratio = st.aspect === '16:9' ? '16 / 9' : st.aspect === '4:3' ? '4 / 3' : undefined;
 
-  const cls = full ? 'fixed inset-0 z-40 bg-black' : audioItem ? 'fixed -left-[9999px] top-0 h-px w-px overflow-hidden' : 'fixed z-[60] h-[126px] w-56 overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10';
-  const style = full || audioItem ? undefined : { left: pos.x, top: pos.y };
+  const cls = pip && !audioItem ? 'fixed inset-0 z-[300] bg-black' : full ? 'fixed inset-0 z-40 bg-black' : audioItem ? 'fixed -left-[9999px] top-0 h-px w-px overflow-hidden' : 'fixed z-[60] h-[126px] w-56 overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10';
+  const style = pip || full || audioItem ? undefined : { left: pos.x, top: pos.y };
 
   return (
     <div key="open" ref={box} className={cls} style={style}
-      onPointerDown={(e) => { if (full) return; drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y }; (e.target as Element).setPointerCapture?.(e.pointerId); }}
+      onPointerDown={(e) => { if (full || pip) return; drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y }; (e.target as Element).setPointerCapture?.(e.pointerId); }}
       onPointerMove={(e) => { if (drag.current) setPos({ x: Math.max(0, e.clientX - drag.current.dx), y: Math.max(0, e.clientY - drag.current.dy) }); }}
       onPointerUp={() => { drag.current = null; }}>
       <div className="flex h-full w-full items-center justify-center" style={{ filter: `brightness(${st.brightness})`, visibility: full && audioItem ? 'hidden' : 'visible' }}>
         <div ref={host} className="relative flex h-full w-full items-center justify-center" style={ratio ? { aspectRatio: ratio, height: 'auto', maxHeight: '100%', maxWidth: '100%' } : undefined} />
       </div>
-      {full && !audioItem && <SubtitleOverlay />}
-      {!full && !audioItem && <MiniControls />}
+      {(full || pip) && !audioItem && <SubtitleOverlay />}
+      {!full && !pip && !audioItem && <MiniControls />}
     </div>
   );
 }

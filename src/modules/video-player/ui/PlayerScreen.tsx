@@ -43,11 +43,6 @@ function VideoControls() {
   const [nativePip, setNativePip] = useState(false);
   const pipOn = usePipActive();
   useEffect(() => { hookPip(); void nativePipSupported().then(setNativePip); }, []);
-  useEffect(() => {
-    const v = st.item?.kind === 'video' && !st.audioOnly && st.playing && cfg.playback.autoPip;
-    setAutoPip(!!v, st.item?.width ?? 16, st.item?.height ?? 9);
-    return () => setAutoPip(false, 16, 9);
-  }, [st.item, st.audioOnly, st.playing, cfg.playback.autoPip]);
   const [sheet, setSheet] = useState<SheetId>(null);
   const [hud, setHud] = useState<Hud>(null);
   const [fs, setFs] = useState(!!document.fullscreenElement);

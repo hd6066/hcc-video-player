@@ -32,7 +32,7 @@ interface Plugin {
   biometricAvailable(): Promise<{ ok: boolean }>;
   biometricAuth(o: { title: string }): Promise<void>;
   pipSupported(): Promise<{ ok: boolean }>;
-  setAutoPip(o: { enabled: boolean; w: number; h: number }): Promise<void>;
+  setAutoPip(o: { enabled: boolean; w: number; h: number; playing?: boolean }): Promise<void>;
   enterPip(o: { w: number; h: number }): Promise<void>;
   startBackground(o: { title: string }): Promise<void>;
   stopBackground(): Promise<void>;
