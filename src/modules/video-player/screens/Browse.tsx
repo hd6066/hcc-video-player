@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown } from 'lucide-react';
+import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, openMedia } from '../ui/MediaViews';
@@ -10,35 +10,73 @@ import { findDuplicates, removeMedia } from '../lib/files';
 import { player, usePlayer } from '../engine/player';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
+import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
+import { MoveSheet, PlaylistPicker } from './Library';
 import { toast } from '../lib/toast';
 
 export function Folders() {
   const lib = useSettings().library;
+  const [fsort, setFsort] = useState<'name' | 'size' | 'count' | 'newest'>('name');
   const all = useLiveQuery(() => db.media.where('private').equals(0).toArray(), [], [] as MediaItem[]);
   const groups = useMemo(() => {
     const g = new Map<string, MediaItem[]>();
     for (const m of all) g.set(m.folder, [...(g.get(m.folder) ?? []), m]);
-    return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [all]);
+    const sz = (l: MediaItem[]) => l.reduce((t, m) => t + (m.size || 0), 0), nw = (l: MediaItem[]) => Math.max(...l.map((m) => m.addedAt || 0));
+    const cmp = { name: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => a[0].localeCompare(b[0], undefined, { numeric: true }), size: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => sz(b[1]) - sz(a[1]), count: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => b[1].length - a[1].length, newest: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => nw(b[1]) - nw(a[1]) }[fsort];
+    return [...g.entries()].sort(cmp);
+  }, [all, fsort]);
   const visible = groups.filter(([f]) => lib.showHidden || !lib.hiddenFolders.includes(f));
   const hide = (f: string) => patchSettings({ library: { hiddenFolders: lib.hiddenFolders.includes(f) ? lib.hiddenFolders.filter((x) => x !== f) : [...lib.hiddenFolders, f] } });
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState(false);
+  const [info, setInfo] = useState(false);
+  const [mv, setMv] = useState(false);
+  const [col, setCol] = useState(false);
+  const [pl, setPl] = useState(false);
+  const timer = useRef<number>();
+  const off = () => { setSel(new Set()); setMode(false); };
+  useBackGuard(mode, off);
+  const toggle = (f: string) => setSel((s0) => { const n = new Set(s0); if (n.has(f)) n.delete(f); else n.add(f); return n; });
+  const files = useMemo(() => visible.filter(([f]) => sel.has(f)).flatMap(([, it]) => it), [visible, sel]);
+  const keys = files.map((m) => m.key);
+  const selecting = mode || sel.size > 0;
   return (
-    <Screen title="Folders" noBack>
+    <Screen title="Folders" noBack actions={selecting
+      ? <div className="flex items-center gap-1"><span className="mr-1 text-xs text-muted">{sel.size}</span><button className="chip" onClick={() => setSel(new Set(visible.map(([f]) => f)))}>All</button><button aria-label="Cancel" className="rounded-full bg-surface p-2" onClick={off}><X size={18} /></button></div>
+      : <button aria-label="Select folders" className="rounded-full bg-surface p-2" onClick={() => setMode(true)}><ListChecks size={18} /></button>}>
+      <div className="mb-3 flex flex-wrap gap-2">{([['name', 'A-Z'], ['size', 'Biggest'], ['count', 'Most files'], ['newest', 'Newest']] as const).map(([v, l]) => <button key={v} className={`chip ${fsort === v ? 'chip-on' : ''}`} onClick={() => setFsort(v)}>{l}</button>)}</div>
       <Section>
         <ToggleRow title="Show hidden folders" checked={lib.showHidden} onChange={(v) => patchSettings({ library: { showHidden: v } })} />
       </Section>
       {visible.length === 0 ? <Empty icon={<Folder size={44} />} text="No folders yet. Add a folder from Home or Videos." /> : (
-        <div className="flex flex-col gap-2">
+        <div className={`flex flex-col gap-2 ${selecting ? 'pb-20' : ''}`}>
           {visible.map(([f, items]) => (
-            <div key={f} className="flex items-center gap-3 rounded-2xl bg-surface p-3">
-              <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => nav(`/videos?f=${q(f)}`)}>
+            <div key={f} className={`flex items-center gap-3 rounded-2xl p-3 ${sel.has(f) ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface'}`}>
+              {selecting && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/30">{sel.has(f) && <Check size={14} />}</span>}
+              <button className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                onPointerDown={() => { timer.current = window.setTimeout(() => { timer.current = -1; setMode(true); toggle(f); }, 500); }}
+                onPointerUp={() => clearTimeout(timer.current)} onPointerLeave={() => clearTimeout(timer.current)} onContextMenu={(e) => e.preventDefault()}
+                onClick={() => { if (timer.current === -1) { timer.current = undefined; return; } if (selecting) toggle(f); else nav(`/videos?f=${q(f)}`); }}>
                 <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
-                <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(items.reduce((a, m) => a + m.size, 0))}</div></div>
+                <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(items.reduce((a, m) => a + m.size, 0))} · {fmtTime(items.reduce((a, m) => a + (m.duration || 0), 0))}</div></div>
               </button>
-              <button aria-label={lib.hiddenFolders.includes(f) ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{lib.hiddenFolders.includes(f) ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>
+              {!selecting && <button aria-label={lib.hiddenFolders.includes(f) ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{lib.hiddenFolders.includes(f) ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
             </div>))}
         </div>)}
       <Section title="Tools"><Row title="Find duplicate files" sub="Same content hash, or same name and size" onClick={() => nav('/duplicates')} /></Section>
+      {selecting && (
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <button aria-label="Play folders" disabled={!files.length} onClick={() => { void openMedia(files[0], keys); off(); }}><Play size={20} /></button>
+          <button aria-label="Folder information" disabled={!files.length} onClick={() => setInfo(true)}><InfoIcon size={20} /></button>
+          <button aria-label="Move folders" disabled={!files.length} onClick={() => setMv(true)}><FolderInput size={20} /></button>
+          <button aria-label="Add to Collection" disabled={!files.length} onClick={() => setCol(true)}><FolderPlus size={20} /></button>
+          <button aria-label="Add to playlist" disabled={!files.length} onClick={() => setPl(true)}><ListMusic size={20} /></button>
+          <button aria-label="Hide folders" disabled={!sel.size} onClick={() => { patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...sel])] } }); toast(`${sel.size} folder(s) hidden. Show via "Show hidden folders"`); off(); }}><EyeOff size={20} /></button>
+        </div>)}
+      <SelectionInfo open={info} onClose={() => setInfo(false)} items={files} />
+      <MoveSheet open={mv} onClose={() => { setMv(false); off(); }} keys={keys} />
+      <CollectionPicker open={col} onClose={() => { setCol(false); off(); }} keys={keys} />
+      <PlaylistPicker open={pl} onClose={() => { setPl(false); off(); }} keys={keys} />
     </Screen>
   );
 }

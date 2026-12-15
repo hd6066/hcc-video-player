@@ -197,3 +197,8 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 ### Patch 40 - Smart Collections
 - Collections screen now starts with 8 automatic lists (added this week, not watched yet, long, short, Full HD+, big files, duplicate copies, favorites). They are computed live, nothing is stored; each has Play all, Shuffle and Save as playlist.
 - Verified on web (seeded 4 clips: "Long" list shows the 2 clips over 1 hour). Not tested on a phone.
+
+### Patch 41 - Folder selection
+- Folders screen: select folders (button or long-press, All), then Play, Information (combined for all files inside), Move (real on phone for device files, Patch 38; virtual for web-picked), Add to Collection, Add to playlist, Hide. Sort folders: A-Z, Biggest, Most files, Newest.
+- `MoveSheet` and `PlaylistPicker` are exported from Library.tsx and reused.
+- Verified on web (3 seeded folders: info sheet totals, selection stays after closing the sheet, no console errors). Real move not verifiable here.

@@ -293,7 +293,7 @@ function RenameSheet({ item, onClose }: { item: MediaItem | null; onClose: () =>
   );
 }
 
-function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () => void; keys: string[] }) {
+export function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () => void; keys: string[] }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const native = Capacitor.isNativePlatform() && keys.length > 0 && keys.every((k) => k.startsWith('ms:'));
