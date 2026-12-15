@@ -39,6 +39,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import org.json.JSONException;
+import org.json.JSONObject;
 import java.io.File;
 import java.security.MessageDigest;
 import java.io.FileOutputStream;
@@ -499,6 +500,97 @@ public class HccMediaStorePlugin extends Plugin {
         } catch (Exception e) {
             pendingRename = null;
             call.reject("Could not rename: " + e.getMessage());
+        }
+    }
+
+    /* ---------- Move real files to another folder (MediaStore RELATIVE_PATH, Android 10+). Android 11+: system permission dialog. ---------- */
+    static final int REQ_MOVE = 7313;
+    private static PluginCall pendingMove;
+    private static List<Uri> moveUris;
+    private static String moveTo;
+
+    private static int doMove(android.content.Context c) {
+        int n = 0;
+        for (Uri u : moveUris) {
+            try {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, moveTo);
+                if (c.getContentResolver().update(u, v, null, null) > 0) n++;
+            } catch (Exception ignored) {
+                // this file could not be moved
+            }
+        }
+        return n;
+    }
+
+    static void onMoveResult(android.content.Context c, int resultCode) {
+        PluginCall call = pendingMove;
+        pendingMove = null;
+        if (call == null) return;
+        if (resultCode != android.app.Activity.RESULT_OK) {
+            call.reject("Move was not allowed.");
+            return;
+        }
+        JSObject o = new JSObject();
+        o.put("moved", doMove(c));
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void moveMedia(PluginCall call) {
+        try {
+            if (Build.VERSION.SDK_INT < 29) {
+                call.reject("Moving files needs Android 10 or newer.");
+                return;
+            }
+            String to = call.getString("to", "");
+            JSArray arr = call.getArray("items");
+            if (to == null || arr == null || arr.length() == 0) {
+                call.reject("items and destination required");
+                return;
+            }
+            to = to.replace('\\', '/').trim();
+            while (to.startsWith("/")) to = to.substring(1);
+            if (!to.endsWith("/")) to = to + "/";
+            if (to.contains("..") || to.contains("//") || !to.matches("[^:*?\"<>|]+")) {
+                call.reject("Invalid folder name.");
+                return;
+            }
+            boolean audio = false;
+            List<Uri> uris = new ArrayList<Uri>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject it = arr.getJSONObject(i);
+                boolean a = "audio".equals(it.optString("kind", "video"));
+                audio = a;
+                Uri base = a ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                uris.add(ContentUris.withAppendedId(base, it.getLong("id")));
+            }
+            String[] roots = audio ? new String[]{"Music/", "Download/", "Podcasts/", "Audiobooks/"} : new String[]{"Movies/", "DCIM/", "Download/"};
+            boolean ok = false;
+            for (String r : roots) if (to.startsWith(r)) ok = true;
+            if (!ok) {
+                call.reject("Android only allows " + (audio ? "Music, Download, Podcasts or Audiobooks" : "Movies, DCIM or Download") + " for these files.");
+                return;
+            }
+            moveUris = uris;
+            moveTo = to;
+            if (Build.VERSION.SDK_INT >= 30) {
+                PendingIntent pi = MediaStore.createWriteRequest(getContext().getContentResolver(), uris);
+                pendingMove = call;
+                getActivity().startIntentSenderForResult(pi.getIntentSender(), REQ_MOVE, null, 0, 0, 0);
+            } else {
+                int n = doMove(getContext());
+                if (n == 0) {
+                    call.reject("Android refused to move these files (they belong to another app).");
+                } else {
+                    JSObject o = new JSObject();
+                    o.put("moved", n);
+                    call.resolve(o);
+                }
+            }
+        } catch (Exception e) {
+            pendingMove = null;
+            call.reject("Could not move: " + e.getMessage());
         }
     }
 

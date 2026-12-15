@@ -14,7 +14,7 @@ import { hasPin, useSecurity } from '../lib/security';
 import { nav, q, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
-import { mediaStoreAvailable, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
+import { mediaStoreAvailable, moveDeviceMedia, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
 import { Capacitor } from '@capacitor/core';
 import { extOf } from '../lib/util';
 
@@ -273,11 +273,35 @@ function RenameSheet({ item, onClose }: { item: MediaItem | null; onClose: () =>
 
 function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () => void; keys: string[] }) {
   const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const native = Capacitor.isNativePlatform() && keys.length > 0 && keys.every((k) => k.startsWith('ms:'));
+  const isAudio = keys[0]?.startsWith('ms:audio');
+  const roots = isAudio ? ['Music', 'Download', 'Podcasts'] : ['Movies', 'DCIM', 'Download'];
+  const [root, setRoot] = useState(roots[0]);
+  useEffect(() => { setRoot(roots[0]); }, [isAudio]); // eslint-disable-line react-hooks/exhaustive-deps
+  const virtual = async () => { if (name.trim()) { await db.media.where('key').anyOf(keys).modify({ folder: name.trim() }); toast('Moved'); } onClose(); };
+  const real = async () => {
+    const sub = name.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    setBusy(true);
+    try {
+      const n = await moveDeviceMedia(keys, sub ? `${root}/${sub}` : root);
+      toast(n ? `Moved ${n} file${n > 1 ? 's' : ''} to ${root}${sub ? '/' + sub : ''}` : 'Nothing was moved');
+      onClose();
+    } catch (e) { toast(String((e as Error).message || e)); } finally { setBusy(false); }
+  };
+  if (native) return (
+    <Sheet open={open} onClose={onClose} title="Move files on phone">
+      <div className="mb-2 flex gap-2">{roots.map((r) => <button key={r} className={`chip ${root === r ? 'chip-on' : ''}`} onClick={() => setRoot(r)}>{r}</button>)}</div>
+      <input className="input mb-2" placeholder="Subfolder (optional), e.g. Lectures/Physics" value={name} onChange={(e) => setName(e.target.value)} />
+      <p className="mb-3 text-xs text-muted">Moves the real files to {root}{name.trim() ? '/' + name.trim() : ''}. Android asks for permission. Only {roots.join(', ')} are allowed.</p>
+      <button className="btn btn-primary w-full" disabled={busy} onClick={real}>{busy ? 'Moving…' : `Move ${keys.length} file${keys.length > 1 ? 's' : ''}`}</button>
+    </Sheet>
+  );
   return (
     <Sheet open={open} onClose={onClose} title="Move to library folder">
       <input className="input mb-2" placeholder="Folder name" value={name} onChange={(e) => setName(e.target.value)} />
-      <p className="mb-3 text-xs text-muted">Library folders are virtual on web: files on the device are not moved.</p>
-      <button className="btn btn-primary w-full" onClick={async () => { if (name.trim()) { await db.media.where('key').anyOf(keys).modify({ folder: name.trim() }); toast('Moved'); } onClose(); }}>Move</button>
+      <p className="mb-3 text-xs text-muted">Library folders are virtual here: files are not moved on the device. (Real moves work for phone-scanned files in the Android app.)</p>
+      <button className="btn btn-primary w-full" onClick={virtual}>Move</button>
     </Sheet>
   );
 }

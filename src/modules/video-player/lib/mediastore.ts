@@ -18,6 +18,7 @@ interface Plugin {
   scan(o: { kinds: string[] }): Promise<{ items: MsItem[] }>;
   thumb(o: { id: number; size: number }): Promise<{ data: string }>;
   immersive(o: { on: boolean }): Promise<void>;
+  moveMedia(o: { items: { kind: string; id: number }[]; to: string }): Promise<{ moved: number }>;
   renameMedia(o: { kind: string; id: number; name: string }): Promise<{ ok: boolean; name: string }>;
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
@@ -213,4 +214,14 @@ export async function thumbProbe(): Promise<string> {
     native = data ? `native thumbnail OK (${Math.round(data.length * 0.75 / 1024)} KB) for "${pick.name}"` : `native returned EMPTY for "${pick.name}" (${pick.ext})`;
   } catch (e) { native = `native thumbnail ERROR: ${(e as Error).message}`; }
   return `${have}/${vids.length} videos have a picture · ${native}`;
+}
+
+/** Moves the real files into another device folder (Android 10+; system permission dialog on 11+). Returns how many were moved. */
+export async function moveDeviceMedia(keys: string[], to: string): Promise<number> {
+  const items = keys.map((k) => k.split(':')).filter((p) => p[0] === 'ms' && p[2]).map((p) => ({ kind: p[1], id: Number(p[2]) }));
+  if (!items.length) throw new Error('Only files found by the device scan can be moved on the phone.');
+  const r = await P.moveMedia({ items, to });
+  const folder = to.replace(/\/+$/, '');
+  if (r.moved > 0) await db.media.where('key').anyOf(keys).modify({ folder });
+  return r.moved;
 }

@@ -180,3 +180,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Name grouping bugs found by testing sample names: (1) "Physics Class 12 Chapter 3" lost "Class 12", so class 11 and 12 merged → only the last sequence marker is removed now; (2) "hindi/english" were stripped as noise, so "Hindi Grammar" and "English Grammar" merged; (3) "L-01 / L01" lecture numbers not recognised; (4) WhatsApp/date-named files made one group each → dates, clock times and long id numbers are ignored so such files group together.
 - Groups now follow the chosen Sort (A-Z by title only when sorting by name; otherwise by the order of the sorted list) and show the folder under the title.
 - Web-tested with 12 seeded items in 6 folders (Folder mode and Name mode screenshots). Name grouping is a heuristic: unusual naming schemes can still stay ungrouped ("Other files").
+
+### Patch 38 - Real file Move (Android)
+- Native `moveMedia` (HccMediaStorePlugin): updates MediaStore RELATIVE_PATH; Android 11+ shows the system write-permission dialog (REQ_MOVE 7313 -> MainActivity -> `onMoveResult`). Android 10 works without dialog if the app owns the file; Android 9 and below: not supported (clear error).
+- Allowed destinations only: video Movies/ DCIM/ Download/; audio Music/ Download/ Podcasts/ Audiobooks/ (Android rule). Path checked for `..`, illegal characters.
+- Library "Move" sheet: for phone-scanned files shows root chips + optional subfolder and moves the real files; for web-picked files it stays a virtual library folder (clearly labelled).
+- NOT verified on a phone (needs CI + device). Web only checks that the virtual move is unchanged.
