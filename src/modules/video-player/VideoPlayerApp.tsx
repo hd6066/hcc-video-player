@@ -1,3 +1,4 @@
+import { CollectionsRoute } from './screens/Collections';
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Home as HomeIcon, Film, Music2, ListVideo, Settings as Cog } from 'lucide-react';
 import Home from './screens/Home';
@@ -69,6 +70,7 @@ function Routes() {
     case 'continue': return <Library mode="continue" title="Continue watching" />;
     case 'favorites': return <Library mode="favorites" title="Favorites" />;
     case 'folders': return <Folders />;
+    case 'collections': return <CollectionsRoute />;
     case 'playlists': return <Playlists />;
     case 'playlist': return <PlaylistDetail />;
     case 'queue': return <QueueScreen />;

@@ -186,3 +186,10 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Allowed destinations only: video Movies/ DCIM/ Download/; audio Music/ Download/ Podcasts/ Audiobooks/ (Android rule). Path checked for `..`, illegal characters.
 - Library "Move" sheet: for phone-scanned files shows root chips + optional subfolder and moves the real files; for web-picked files it stays a virtual library folder (clearly labelled).
 - NOT verified on a phone (needs CI + device). Web only checks that the virtual move is unchanged.
+
+### Patch 39 - Selection tools + Collections
+- Library selection: new Info sheet (combined size, duration, quality/format split, watched/in-progress/new, duplicate copies, oldest/newest, longest/biggest, copy summary); Smart select (all, invert, not watched, watched, duplicate copies, same folder); Play selected; Add to Collection; bottom bar scrolls sideways.
+- Collections (route `/collections`, Home tile): own folders that hold files AND playlists; create/rename/delete, Play all/Shuffle, add/remove files and playlists. Virtual: nothing moves on the device (real move = Move button, Patch 38).
+- Database: Dexie version 2 adds table `collections`; included in Backup/Restore (old backups still restore).
+- Fix: closing a Sheet (e.g. Info) while selecting no longer clears the selection (nested back-guard bug in `useBackGuard`).
+- Verified on web only (Playwright, 412 px): info sheet, collection create/add/play list, playlist added to collection, no console errors.

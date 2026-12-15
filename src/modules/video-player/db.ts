@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type {
   AiCacheRow, Attempt, AttachmentRow, Bookmark, ChunkRow, DailyRow, DownloadRow, Formula, HistoryRow,
-  LearningRow, MediaItem, Note, PerVideo, Playlist, PositionRow, Quiz, SkipRow, SubRow,
+  LearningRow, MediaItem, Collection, Note, PerVideo, Playlist, PositionRow, Quiz, SkipRow, SubRow,
 } from './types';
 
 /** Separate IndexedDB database so the module stays independent of the host app's Dexie DB. */
@@ -29,6 +29,7 @@ export class HccPlayerDB extends Dexie {
   profiles!: Table<{ name: string; data: unknown }, string>;
   keys!: Table<{ id: string; key: CryptoKey }, string>;
   aiCache!: Table<AiCacheRow, string>;
+  collections!: Table<Collection, number>;
 
   constructor() {
     super('hcc-video-player');
@@ -57,6 +58,7 @@ export class HccPlayerDB extends Dexie {
       keys: 'id',
       aiCache: 'id',
     });
+    this.version(2).stores({ collections: '++id, name' });
   }
 }
 

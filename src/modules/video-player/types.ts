@@ -47,3 +47,6 @@ export interface DownloadRow { id?: number; url: string; name: string; status: '
 export interface ChunkRow { id?: number; dl: number; idx: number; blob: Blob }
 export interface AttachmentRow { id?: number; key: string; name: string; mime: string; blob: Blob }
 export interface AiCacheRow { id: string; result: unknown; at: number }
+
+/** A Collection is a library folder you create: it holds videos/audio AND playlists. Virtual (nothing moves on the device). */
+export interface Collection { id?: number; name: string; keys: string[]; playlistIds: number[]; createdAt: number }

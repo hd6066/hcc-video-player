@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
@@ -17,6 +17,8 @@ import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
 import { mediaStoreAvailable, moveDeviceMedia, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
 import { Capacitor } from '@capacitor/core';
 import { extOf } from '../lib/util';
+import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
+import { duplicateKeys } from '../lib/selection';
 
 export function useDeviceScan() {
   const [available, setAvailable] = useState(false);
@@ -59,6 +61,9 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const [pl, setPl] = useState(false);
   const [rename, setRename] = useState<MediaItem | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [colOpen, setColOpen] = useState(false);
+  const [smartOpen, setSmartOpen] = useState(false);
   const [histOpen, setHistOpen] = useState(false);
   const [contOpen, setContOpen] = useState(false);
   const { prog, addFiles, addFolder } = useAddMedia();
@@ -115,6 +120,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     <div className="flex items-center gap-1">
       <span className="mr-1 text-xs text-muted">{sel.size}</span>
       <button aria-label="Select all" className="chip" onClick={() => setSel(new Set(queue))}>All</button>
+      <button aria-label="Smart select" className="rounded-full bg-surface p-2" onClick={() => setSmartOpen(true)}><ListChecks size={18} /></button>
       <button aria-label="Clear" onClick={clear} className="rounded-full bg-surface p-2"><X size={18} /></button>
     </div>
   ) : (
@@ -154,25 +160,29 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       </>}
 
       {selecting && mode === 'favorites' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from favorites" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = 0; }); toast(`${keys.length} removed from Favorites`); clear(); }}><Heart size={20} />Remove from favorites</button>
         </div>)}
       {selecting && mode === 'continue' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Mark as watched" className="flex items-center gap-1.5 text-sm" onClick={async () => { await markWatched(keys); toast(`${keys.length} marked as watched`); clear(); }}><CheckCheck size={20} />Watched</button>
           <button aria-label="Remove from continue watching" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await forgetPositions(keys); toast(`${keys.length} removed (they will start from the beginning)`); clear(); }}><Trash2 size={20} />Remove</button>
         </div>)}
       {selecting && mode === 'recent' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from history" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await removeFromHistory(keys); toast(`${keys.length} removed from Recently played`); clear(); }}><Trash2 size={20} />Remove from history</button>
         </div>)}
       {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center justify-around bg-surface2 p-3">
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>
@@ -225,6 +235,18 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       </Sheet>
       <PlaylistPicker open={pl} onClose={() => { setPl(false); clear(); }} keys={keys} />
       <RenameSheet item={rename} onClose={() => { setRename(null); clear(); }} />
+      <SelectionInfo open={infoOpen} onClose={() => setInfoOpen(false)} items={(raw ?? []).filter((m) => sel.has(m.key))} />
+      <CollectionPicker open={colOpen} onClose={() => { setColOpen(false); clear(); }} keys={keys} />
+      <Sheet open={smartOpen} onClose={() => setSmartOpen(false)} title="Smart select">
+        <div className="flex flex-col gap-2">
+          <button className="btn btn-ghost" onClick={() => { setSel(new Set(shown.map((m) => m.key))); setSmartOpen(false); }}>All shown ({shown.length})</button>
+          <button className="btn btn-ghost" onClick={() => { setSel(new Set(shown.filter((m) => !sel.has(m.key)).map((m) => m.key))); setSmartOpen(false); }}>Invert selection</button>
+          <button className="btn btn-ghost" onClick={() => { const k = shown.filter((m) => { const p = posMap.get(m.key); return !p || (!p.completed && p.position <= 5); }).map((m) => m.key); setSel(new Set(k)); setSmartOpen(false); toast(`${k.length} not started`); }}>Not watched yet</button>
+          <button className="btn btn-ghost" onClick={() => { const k = shown.filter((m) => posMap.get(m.key)?.completed).map((m) => m.key); setSel(new Set(k)); setSmartOpen(false); toast(`${k.length} watched`); }}>Already watched</button>
+          <button className="btn btn-ghost" onClick={() => { const k = duplicateKeys(shown); setSel(new Set(k)); setSmartOpen(false); toast(k.length ? `${k.length} extra copies selected (first copy of each is kept out)` : 'No duplicates here'); }}>Duplicate copies</button>
+          <button className="btn btn-ghost" onClick={() => { const fs = new Set(shown.filter((m) => sel.has(m.key)).map((m) => m.folder)); setSel(new Set(shown.filter((m) => fs.has(m.folder)).map((m) => m.key))); setSmartOpen(false); }}>Everything in the same folder(s)</button>
+        </div>
+      </Sheet>
       <MoveSheet open={moveOpen} onClose={() => { setMoveOpen(false); clear(); }} keys={keys} />
     </Screen>
   );
@@ -341,4 +363,12 @@ function GroupBar({ g }: { g: Group }) {
       </div>
     </div>
   );
+}
+
+function SelExtras({ keys, onInfo, onCol, onPlay }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void }) {
+  return <>
+    <button aria-label="Play selected" onClick={onPlay}><Play size={20} /></button>
+    <button aria-label="Information" onClick={onInfo}><InfoIcon size={20} /></button>
+    <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>
+  </>;
 }

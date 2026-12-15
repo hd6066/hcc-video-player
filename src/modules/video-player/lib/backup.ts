@@ -2,7 +2,7 @@ import { db } from '../db';
 import { getSettings, patchSettings } from '../settings';
 import { download } from './util';
 
-const TABLES = ['positions', 'history', 'playlists', 'bookmarks', 'notes', 'formulas', 'quizzes', 'attempts', 'subs', 'perVideo', 'skips', 'learning', 'daily', 'profiles'] as const;
+const TABLES = ['positions', 'history', 'playlists', 'bookmarks', 'notes', 'formulas', 'quizzes', 'attempts', 'subs', 'perVideo', 'skips', 'learning', 'daily', 'profiles', 'collections'] as const;
 
 export async function exportBackup(onlyPlaylists = false) {
   const data: Record<string, unknown> = {};

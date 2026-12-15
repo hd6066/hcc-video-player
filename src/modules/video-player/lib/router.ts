@@ -60,17 +60,21 @@ export const back = () => { if (history.length <= 1) replace('/'); else history.
 
 let guardSeq = 0;
 /** While `active`, the Back button (hardware or gesture) calls onBack instead of leaving the page: closes sheets, clears selections. */
+/* A guard that closes itself calls history.back(); the guards underneath must not treat that as a user Back press. */
+let selfBack = false;
+if (typeof window !== 'undefined') window.addEventListener('popstate', () => { setTimeout(() => { selfBack = false; }, 0); }, true);
+
 export function useBackGuard(active: boolean, onBack: () => void) {
   const cb = useRef(onBack); cb.current = onBack;
   useEffect(() => {
     if (!active) return;
     const id = ++guardSeq; let consumed = false;
     history.pushState({ hccGuard: id }, '', location.href);
-    const onPop = () => { consumed = true; cb.current(); };
-    window.addEventListener('popstate', onPop, { once: true });
+    const onPop = () => { if (selfBack) return; consumed = true; window.removeEventListener('popstate', onPop); cb.current(); };
+    window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('popstate', onPop);
-      if (!consumed && (history.state as { hccGuard?: number } | null)?.hccGuard === id) history.back();
+      if (!consumed && (history.state as { hccGuard?: number } | null)?.hccGuard === id) { selfBack = true; history.back(); }
     };
   }, [active]);
 }
