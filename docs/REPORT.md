@@ -174,3 +174,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 36 — Sharper thumbnails
 - Feedback: scenes looked blurry. Native endpoint now asks Android for up to 720 px (was 320×180) at JPEG 88 (was 70); frame fallback 720 px. Device videos always use the native picture (old small stored pictures from earlier patches are only a fallback). Web-side scene fallback now 420 px at 0.85.
+
+### Patch 37 — Group by Folder + "By name" fixes
+- New "Folder" group mode: one group per device folder (name + full path shown), same folders as on the phone.
+- Name grouping bugs found by testing sample names: (1) "Physics Class 12 Chapter 3" lost "Class 12", so class 11 and 12 merged → only the last sequence marker is removed now; (2) "hindi/english" were stripped as noise, so "Hindi Grammar" and "English Grammar" merged; (3) "L-01 / L01" lecture numbers not recognised; (4) WhatsApp/date-named files made one group each → dates, clock times and long id numbers are ignored so such files group together.
+- Groups now follow the chosen Sort (A-Z by title only when sorting by name; otherwise by the order of the sorted list) and show the folder under the title.
+- Web-tested with 12 seeded items in 6 folders (Folder mode and Name mode screenshots). Name grouping is a heuristic: unusual naming schemes can still stay ungrouped ("Other files").

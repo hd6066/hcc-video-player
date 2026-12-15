@@ -100,7 +100,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const [groupSheet, setGroupSheet] = useState(false);
   const split = useMemo(() => {
     if (lib.groupBy === 'none' || mode !== 'all' || search) return null;
-    if (lib.groupBy === 'name') return groupByName(items);
+    if (lib.groupBy === 'name') return groupByName(items, lib.sort === 'name' ? 'title' : 'list');
     return { groups: groupByMode(items, lib.groupBy, posMap), singles: [] as MediaItem[] };
   }, [items, lib.groupBy, mode, search, posMap]);
   const openGroup: Group | undefined = gKey && split ? split.groups.find((g) => g.key === gKey) : undefined;
@@ -292,6 +292,7 @@ function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (key: string) 
             <Thumb m={g.items[0]} className="h-16 w-28 shrink-0 rounded-xl" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{g.title}</div>
+              {g.sub && <div className="truncate text-[11px] text-muted">{g.sub}</div>}
               <div className="mt-0.5 text-xs text-muted">{g.items.length} {g.items.every((m) => m.kind === 'audio') ? 'tracks' : g.items.length === 1 ? 'item' : 'items'}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
             </div>
             <FolderIcon size={16} className="text-muted" />

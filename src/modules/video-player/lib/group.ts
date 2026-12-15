@@ -2,9 +2,9 @@ import type { MediaItem } from '../types';
 
 /** Words that describe the release, not the title. */
 const CAMERA = /^(img|vid|pxl|dscn?|dcim|mov|mvi|wa|video|audio|rec|recording|voice|screen ?record(ing|er)?|untitled|new video|file|clip|download)( \d+)*$/;
-const NOISE = /\b(2160p|1440p|1080p|720p|576p|480p|360p|240p|4k|8k|uhd|hdr10?|hdr|sdr|x264|x265|h\.?264|h\.?265|hevc|avc|av1|vp9|aac|ac3|eac3|dts|ddp?5\.1|5\.1|2\.0|web[- ]?dl|web[- ]?rip|webrip|hd[- ]?rip|dvd[- ]?rip|br[- ]?rip|blu[- ]?ray|bdrip|hdtv|hdcam|camrip|10bit|8bit|esub|esubs|hindi|english|dual audio|final|full|hd)\b/g;
+const NOISE = /\b(2160p|1440p|1080p|720p|576p|480p|360p|240p|4k|8k|uhd|hdr10?|hdr|sdr|x264|x265|h\.?264|h\.?265|hevc|avc|av1|vp9|aac|ac3|eac3|dts|ddp?5\.1|5\.1|2\.0|web[- ]?dl|web[- ]?rip|webrip|hd[- ]?rip|dvd[- ]?rip|br[- ]?rip|blu[- ]?ray|bdrip|hdtv|hdcam|camrip|10bit|8bit|esub|esubs|dual audio|final|full|hd)\b/g;
 /** "S01E02", "1x02", "ep 3", "episode 3", "part 2", "lecture 4" ... : the part that changes between items of one set. */
-const EP = /\b(s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{1,3}|(?:ep|episode|part|pt|lec|lecture|class|day|chapter|ch|lesson|video|vid|session|unit|topic|module|vol|volume|no|number)[ ._#-]*\d{1,4})\b/gi;
+const EP = /\b(s\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{1,3}|(?:ep|episode|part|pt|l|lec|lecture|class|day|chapter|ch|lesson|video|vid|session|unit|topic|module|vol|volume|no|number)[ ._#-]*\d{1,4})\b/gi;
 
 export interface Parsed { key: string; title: string; num: number }
 
@@ -13,12 +13,18 @@ export function parseName(fileName: string): Parsed | null {
   let s = fileName.replace(/\.[a-z0-9]{2,4}$/i, '');
   s = s.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ');
   s = s.replace(/[._]+/g, ' ');
+  // dates, clock times and long id numbers identify a recording, not a series: drop them first so "WhatsApp Video 2023-11-25 at 10.31" files group together
+  s = s.replace(/\b(19|20)\d{2}[ ._-]\d{1,2}[ ._-]\d{1,2}\b/g, ' ').replace(/\b\d{1,2}[ .:]\d{2}[ .:]\d{2}( ?[ap]m)?\b/gi, ' ').replace(/\b\d{6,}\b/g, ' ').replace(/\bat\b/gi, ' ');
   let num = -1;
   const se = s.match(/\bs(\d{1,2})[ ._-]?e(\d{1,3})\b/i) ?? s.match(/\b(\d{1,2})x(\d{1,3})\b/i);
   if (se) { num = Number(se[1]) * 1000 + Number(se[2]); s = s.replace(se[0], ' '); } // seasons stay in one group, ordered season then episode
   else {
+    // only the LAST marker is the sequence number; earlier ones ("Class 12" in "Physics Class 12 Chapter 3") stay part of the title
     const epMatch = [...s.matchAll(EP)].pop();
-    if (epMatch) { const all = epMatch[0].match(/\d+/g); num = all ? Number(all[all.length - 1]) : -1; s = s.replace(EP, ' '); }
+    if (epMatch && epMatch.index !== undefined) {
+      const all = epMatch[0].match(/\d+/g); num = all ? Number(all[all.length - 1]) : -1;
+      s = s.slice(0, epMatch.index) + ' ' + s.slice(epMatch.index + epMatch[0].length);
+    }
   }
   s = s.toLowerCase().replace(NOISE, ' ');
   if (num < 0) { // trailing number: "Maths 12", "Maths - 12", "Maths_12"
@@ -31,10 +37,22 @@ export function parseName(fileName: string): Parsed | null {
   return { key: s, title: s.replace(/\b\w/g, (c) => c.toUpperCase()), num };
 }
 
-export interface Group { key: string; title: string; items: MediaItem[] }
+export interface Group { key: string; title: string; items: MediaItem[]; sub?: string }
+
+/** Last folder name + full path of an item's folder. */
+export function folderInfo(m: MediaItem): { name: string; path: string } {
+  const path = (m.folder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const name = path.split('/').filter(Boolean).pop() || '';
+  return { name: name || 'No folder', path };
+}
+function commonFolder(items: MediaItem[]): string | undefined {
+  const f = new Set(items.map((m) => folderInfo(m).path));
+  return f.size === 1 ? [...f][0] || undefined : `${f.size} folders`;
+}
 
 /** Items sharing a title (2 or more, same kind) form a group. Everything else is returned as singles. */
-export function groupByName(list: MediaItem[]): { groups: Group[]; singles: MediaItem[] } {
+export function groupByName(list: MediaItem[], order: 'title' | 'list' = 'title'): { groups: Group[]; singles: MediaItem[] } {
+  const pos = new Map(list.map((m, i) => [m.key, i]));
   const map = new Map<string, { title: string; rows: { m: MediaItem; num: number }[] }>();
   const singles: MediaItem[] = [];
   const unparsed: MediaItem[] = [];
@@ -50,17 +68,20 @@ export function groupByName(list: MediaItem[]): { groups: Group[]; singles: Medi
   for (const [k, g] of map) {
     if (g.rows.length < 2) { singles.push(g.rows[0].m); continue; }
     g.rows.sort((a, b) => (a.num >= 0 && b.num >= 0 ? a.num - b.num : 0) || a.m.name.localeCompare(b.m.name, undefined, { numeric: true }));
-    groups.push({ key: k, title: g.title, items: g.rows.map((r) => r.m) });
+    groups.push({ key: k, title: g.title, items: g.rows.map((r) => r.m), sub: commonFolder(g.rows.map((r) => r.m)) });
   }
-  groups.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  // follow the chosen sort: A-Z by title, or by where the group's first file sits in the sorted list (newest / longest / biggest first ...)
+  if (order === 'title') groups.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  else groups.sort((a, b) => Math.min(...a.items.map((m) => pos.get(m.key) ?? 1e9)) - Math.min(...b.items.map((m) => pos.get(m.key) ?? 1e9)));
   return { groups, singles: [...singles, ...unparsed] };
 }
 
 /* ---------------- other ways to group ---------------- */
-export type GroupMode = 'none' | 'name' | 'date' | 'resolution' | 'duration' | 'status' | 'size' | 'format' | 'orientation' | 'source';
+export type GroupMode = 'none' | 'name' | 'folder' | 'date' | 'resolution' | 'duration' | 'status' | 'size' | 'format' | 'orientation' | 'source';
 export const GROUP_MODES: { v: GroupMode; l: string; hint: string }[] = [
   { v: 'none', l: 'No grouping', hint: 'Plain list' },
   { v: 'name', l: 'Name', hint: 'Episodes and numbered lectures together' },
+  { v: 'folder', l: 'Folder', hint: 'Same folders as on your phone' },
   { v: 'status', l: 'Watch status', hint: 'Not watched, in progress, completed' },
   { v: 'date', l: 'Date', hint: 'Today, last 7 days, last 30 days, this year, older' },
   { v: 'resolution', l: 'Resolution', hint: '4K, 1080p, 720p, SD' },
@@ -116,6 +137,7 @@ function bucket(m: MediaItem, mode: GroupMode, pos: Map<string, PosLite>, now: n
       if (m.size < 4096 * MB) return { order: 2, title: '1 - 4 GB' };
       return { order: 3, title: 'Over 4 GB' };
     }
+    case 'folder': { const f = folderInfo(m); return { order: 0, title: f.path || 'No folder' }; }
     case 'format': return { order: 0, title: (m.ext || 'unknown').toUpperCase() };
     case 'orientation': {
       if (m.kind === 'audio') return { order: 9, title: 'Audio' };
@@ -141,6 +163,10 @@ export function groupByMode(list: MediaItem[], mode: GroupMode, pos: Map<string,
     g.items.push(m); map.set(k, g);
   }
   const arr = [...map.entries()].map(([key, g]) => ({ key, title: g.title, items: g.items, order: g.order }));
-  arr.sort(mode === 'format' ? (a, b) => b.items.length - a.items.length : (a, b) => a.order - b.order);
-  return arr.map(({ key, title, items }) => ({ key, title, items }));
+  arr.sort(mode === 'format' ? (a, b) => b.items.length - a.items.length
+    : mode === 'folder' ? (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })
+    : (a, b) => a.order - b.order);
+  return arr.map(({ key, title, items }) => mode === 'folder'
+    ? { key, title: folderInfo(items[0]).name, items, sub: title === 'No folder' ? undefined : title }
+    : { key, title, items });
 }
