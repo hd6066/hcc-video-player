@@ -193,3 +193,7 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Database: Dexie version 2 adds table `collections`; included in Backup/Restore (old backups still restore).
 - Fix: closing a Sheet (e.g. Info) while selecting no longer clears the selection (nested back-guard bug in `useBackGuard`).
 - Verified on web only (Playwright, 412 px): info sheet, collection create/add/play list, playlist added to collection, no console errors.
+
+### Patch 40 - Smart Collections
+- Collections screen now starts with 8 automatic lists (added this week, not watched yet, long, short, Full HD+, big files, duplicate copies, favorites). They are computed live, nothing is stored; each has Play all, Shuffle and Save as playlist.
+- Verified on web (seeded 4 clips: "Long" list shows the 2 clips over 1 hour). Not tested on a phone.

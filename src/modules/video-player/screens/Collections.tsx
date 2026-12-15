@@ -8,6 +8,44 @@ import { nav, useBackGuard, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
+import { usePositions } from '../ui/MediaViews';
+import { duplicateKeys } from '../lib/selection';
+
+const DAY = 86_400_000;
+/** Smart collections: lists that fill themselves from the library; nothing is stored. */
+export const SMART: { id: string; label: string; hint: string; test: (m: MediaItem, ctx: { fresh: boolean; dup: Set<string> }) => boolean }[] = [
+  { id: 'new', label: 'Added this week', hint: 'Files added in the last 7 days', test: (m) => Date.now() - m.addedAt < 7 * DAY },
+  { id: 'unwatched', label: 'Not watched yet', hint: 'Never started', test: (m, c) => c.fresh },
+  { id: 'long', label: 'Long (over 1 hour)', hint: 'Lectures and movies', test: (m) => m.kind === 'video' && m.duration > 3600 },
+  { id: 'short', label: 'Short (under 5 min)', hint: 'Clips', test: (m) => m.kind === 'video' && m.duration > 0 && m.duration < 300 },
+  { id: 'hd', label: 'Full HD and above', hint: '1080p, 4K', test: (m) => m.kind === 'video' && Math.min(m.width, m.height) >= 1000 },
+  { id: 'big', label: 'Big files (over 1 GB)', hint: 'Free space candidates', test: (m) => m.size > 1e9 },
+  { id: 'dups', label: 'Duplicate copies', hint: 'Same file more than once', test: (m, c) => c.dup.has(m.key) },
+  { id: 'fav', label: 'Favorites', hint: 'Hearted files', test: (m) => m.favorite === 1 },
+];
+
+export function SmartList({ id }: { id: string }) {
+  const def = SMART.find((x) => x.id === id);
+  const media = useLiveQuery(() => db.media.where('private').equals(0).toArray(), [], [] as MediaItem[]);
+  const pos = usePositions();
+  const items = useMemo(() => {
+    const dup = new Set(duplicateKeys(media));
+    return media.filter((m) => def?.test(m, { fresh: !pos.get(m.key) || (!pos.get(m.key)!.completed && pos.get(m.key)!.position <= 5), dup }));
+  }, [media, pos, def]);
+  if (!def) return <Screen title="Smart collection"><Empty text="Not found." /></Screen>;
+  const keys = items.map((m) => m.key);
+  return (
+    <Screen title={def.label}>
+      <p className="mb-2 text-xs text-muted">{items.length} files · {fmtTime(items.reduce((t, m) => t + (m.duration || 0), 0))} · {fmtSize(items.reduce((t, m) => t + (m.size || 0), 0))} · fills itself automatically</p>
+      {items.length > 0 && <div className="mb-3 grid grid-cols-2 gap-2">
+        <button className="btn btn-primary" onClick={() => openMedia(items[0], keys)}><Play size={16} />Play all</button>
+        <button className="btn btn-ghost" onClick={() => { const r = [...items].sort(() => Math.random() - 0.5); openMedia(r[0], r.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
+        <button className="btn btn-ghost col-span-2" onClick={async () => { const n = `${def.label} ${new Date().toLocaleDateString()}`; await db.playlists.add({ name: n, keys, createdAt: Date.now() }); toast(`Saved as playlist "${n}"`); }}><ListMusic size={16} />Save as playlist</button></div>}
+      {items.length === 0 ? <Empty text="Nothing matches right now." /> : <div className="flex flex-col gap-2">{items.slice(0, 300).map((m) => (
+        <button key={m.key} onClick={() => openMedia(m, keys)} className="flex items-center gap-2 rounded-2xl bg-surface p-3 text-left text-sm"><span className="min-w-0 flex-1 truncate">{m.name}</span><span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : fmtSize(m.size)}</span></button>))}</div>}
+    </Screen>
+  );
+}
 
 export function Collections() {
   const cols = useLiveQuery(() => db.collections.toArray(), [], []);
@@ -15,6 +53,9 @@ export function Collections() {
   const [name, setName] = useState('');
   return (
     <Screen title="Collections" actions={<button aria-label="New collection" className="rounded-full bg-primary p-2" onClick={() => setOpen(true)}><Plus size={18} /></button>}>
+      <div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Smart (automatic)</div>
+      <div className="mb-4 grid grid-cols-2 gap-2">{SMART.map((x) => <button key={x.id} onClick={() => nav(`/collections?smart=${x.id}`)} className="rounded-2xl bg-surface p-3 text-left"><div className="text-sm font-medium">{x.label}</div><div className="text-[11px] text-muted">{x.hint}</div></button>)}</div>
+      <div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">My collections</div>
       {cols.length === 0 ? <Empty icon={<Folders size={44} />} text="No collections yet. A collection is your own folder that can hold videos and playlists. Create one here, or select files in the library and tap the folder-plus button." /> : (
         <div className="flex flex-col gap-2">{cols.map((c) => (
           <button key={c.id} onClick={() => nav(`/collections?id=${c.id}`)} className="flex items-center gap-3 rounded-2xl bg-surface p-3 text-left">
@@ -97,6 +138,9 @@ export function CollectionDetail({ id }: { id: number }) {
 }
 
 export function CollectionsRoute() {
-  const id = Number(useRoute().query.get('id'));
+  const r = useRoute();
+  const smart = r.query.get('smart');
+  if (smart) return <SmartList id={smart} />;
+  const id = Number(r.query.get('id'));
   return id ? <CollectionDetail id={id} /> : <Collections />;
 }
