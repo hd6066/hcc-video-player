@@ -56,17 +56,17 @@ public class MediaWebViewClient extends BridgeWebViewClient {
             android.graphics.Bitmap bmp = null;
             try {
                 if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    bmp = ctx.getContentResolver().loadThumbnail(uri, new android.util.Size(320, 180), null);
+                    bmp = ctx.getContentResolver().loadThumbnail(uri, new android.util.Size(720, 720), null);
                 } else {
                     bmp = MediaStore.Video.Thumbnails.getThumbnail(ctx.getContentResolver(), id, MediaStore.Video.Thumbnails.MINI_KIND, null);
                 }
             } catch (Exception ignored) {
                 bmp = null; // no system thumbnail: take a frame ourselves
             }
-            if (bmp == null) bmp = HccMediaStorePlugin.frameAtStatic(ctx, uri, 320);
+            if (bmp == null) bmp = HccMediaStorePlugin.frameAtStatic(ctx, uri, 720);
             if (bmp == null) return null;
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos);
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, bos);
             Map<String, String> h = new HashMap<String, String>();
             h.put("Cache-Control", "max-age=604800");
             h.put("Access-Control-Allow-Origin", "*");

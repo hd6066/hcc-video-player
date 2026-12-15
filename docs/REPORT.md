@@ -171,3 +171,6 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - `MediaWebViewClient` now serves `/_hcc_thumb_/{videoId}` = small JPEG scene from Android (system thumbnail cache, MediaMetadataRetriever frame at ~10 % as fallback), on the WebView's own IO thread. Device-video cards just use `<img src=... loading="lazy">`: no bridge calls, no base64, no database writes, no decoding in JS.
 - If an image request fails, the card falls back to the previous method (tiny muted video scene, then native bridge thumbnail).
 - Web-tested with a mocked endpoint: cards fill within ~1.5 s, zero DB writes, no errors. The real native endpoint is Java parse-checked only; not tested on a phone.
+
+### Patch 36 — Sharper thumbnails
+- Feedback: scenes looked blurry. Native endpoint now asks Android for up to 720 px (was 320×180) at JPEG 88 (was 70); frame fallback 720 px. Device videos always use the native picture (old small stored pictures from earlier patches are only a fallback). Web-side scene fallback now 420 px at 0.85.

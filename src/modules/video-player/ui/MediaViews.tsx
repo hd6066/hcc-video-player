@@ -48,7 +48,8 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
     io.observe(el);
     return () => io.disconnect();
   }, []);
-  useEffect(() => { if (visible && m.thumb) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb]);
+  // device videos always use the sharp native picture; an old small stored picture is only the fallback if that fails
+  useEffect(() => { if (visible && m.thumb && (!nativeId || nativeImg === 'bad')) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb, nativeId, nativeImg]);
   const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && m.source === 'mediastore' && live !== 'failed' && (!nativeId || nativeImg === 'bad');
   useEffect(() => {
     if (!canPreview) return;
@@ -64,10 +65,10 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
       const done = () => {
         if (cancelled || !v.videoWidth) { give('failed'); return; }
         try {
-          const w = 240, h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
+          const w = 420, h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
           const c = document.createElement('canvas'); c.width = w; c.height = h;
           c.getContext('2d')?.drawImage(v, 0, 0, w, h);
-          c.toBlob((b) => { if (b) saveThumbLater(m.key, b); }, 'image/jpeg', 0.7);
+          c.toBlob((b) => { if (b) saveThumbLater(m.key, b); }, 'image/jpeg', 0.85);
         } catch { /* canvas not readable: the card still shows the scene below */ }
         if (!cancelled) setLive('ready');
         give('ready');
