@@ -130,7 +130,10 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       <button aria-label="Search" onClick={() => setShowSearch((v) => !v)} className="rounded-full bg-surface p-2"><Search size={18} /></button>
       {mode === 'all' && <button aria-label="Group by" onClick={() => setGroupSheet(true)} className={`rounded-full p-2 ${lib.groupBy !== 'none' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
       <button aria-label="Sort" onClick={() => setSortOpen(true)} className="rounded-full bg-surface p-2"><ArrowDownUp size={18} /></button>
-      <button aria-label="Toggle view" onClick={() => { const n = lib.view === 'grid' ? 'list' : lib.view === 'list' ? 'cards' : 'grid'; patchSettings({ library: { view: n } }); toast(n === 'cards' ? 'Cards view' : n === 'list' ? 'List view' : 'Grid view', 1200); }} className="rounded-full bg-surface p-2">{lib.view === 'grid' ? <List size={18} /> : lib.view === 'list' ? <GalleryVertical size={18} /> : <Grid2X2 size={18} />}</button>
+      <div role="group" aria-label="View mode" className="flex items-center rounded-full bg-surface p-0.5">
+        {([['grid', Grid2X2, 'Grid'], ['list', List, 'List'], ['cards', GalleryVertical, 'Cards']] as const).map(([v, Ic, l]) => (
+          <button key={v} aria-label={`${l} view`} aria-pressed={lib.view === v} onClick={() => patchSettings({ library: { view: v } })} className={`rounded-full p-1.5 ${lib.view === v ? 'bg-primary text-white' : 'text-muted'}`}><Ic size={16} /></button>))}
+      </div>
     </div>
   );
 
@@ -153,7 +156,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       {raw === undefined ? null : items.length === 0 ? (
         <Empty text={mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
-        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
+        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} view={lib.view} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
         {openGroup && <GroupBar g={openGroup} />}
         {split && !openGroup && split.groups.length > 0 && split.singles.length > 0 && <div className="mb-2 mt-4 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Other files</div>}
         <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
@@ -328,25 +331,41 @@ export function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () 
   );
 }
 
-function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (key: string) => void }) {
-  return (
+function GroupList({ groups, onOpen, view }: { groups: Group[]; onOpen: (key: string) => void; view: 'grid' | 'list' | 'cards' }) {
+  const info = (g: Group) => {
+    const dur = g.items.reduce((t, m) => t + (m.duration || 0), 0);
+    return `${g.items.length} ${g.items.every((m) => m.kind === 'audio') ? 'tracks' : g.items.length === 1 ? 'item' : 'items'}${dur ? ` · ${fmtTime(dur)}` : ''}`;
+  };
+  if (view === 'list') return (
     <div className="flex flex-col gap-2">
-      {groups.map((g) => {
-        const dur = g.items.reduce((t, m) => t + (m.duration || 0), 0);
-        return (
-          <button key={g.key} onClick={() => onOpen(g.key)} className="flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2">
-            <Thumb m={g.items[0]} className="h-16 w-28 shrink-0 rounded-xl" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">{g.title}</div>
-              {g.sub && <div className="truncate text-[11px] text-muted">{g.sub}</div>}
-              <div className="mt-0.5 text-xs text-muted">{g.items.length} {g.items.every((m) => m.kind === 'audio') ? 'tracks' : g.items.length === 1 ? 'item' : 'items'}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
+      {groups.map((g) => (
+        <button key={g.key} onClick={() => onOpen(g.key)} className="flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2">
+          <Thumb m={g.items[0]} bare className="h-16 w-28 shrink-0 rounded-xl" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold">{g.title}</div>
+            {g.sub && <div className="truncate text-[11px] text-muted">{g.sub}</div>}
+            <div className="mt-0.5 text-xs text-muted">{info(g)}</div>
+          </div>
+          <FolderIcon size={16} className="text-muted" />
+        </button>))}
+    </div>);
+  const big = view === 'cards';
+  return (
+    <div className={big ? 'flex flex-col gap-4' : 'grid grid-cols-2 gap-3'}>
+      {groups.map((g) => (
+        <button key={g.key} onClick={() => onOpen(g.key)} className="relative overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985]">
+          <div className="relative">
+            <Thumb m={g.items[0]} bare className={`w-full ${big ? 'aspect-video' : 'aspect-[4/3]'}`} />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-black/25" />
+            <span className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold backdrop-blur"><FolderIcon size={11} />{g.items.length}</span>
+            <div className="absolute inset-x-3 bottom-2.5">
+              <div className={`line-clamp-2 font-semibold leading-snug drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{g.title}</div>
+              <div className="mt-0.5 truncate text-[11px] text-white/75">{info(g)}</div>
             </div>
-            <FolderIcon size={16} className="text-muted" />
-          </button>
-        );
-      })}
-    </div>
-  );
+          </div>
+          {big && g.sub && <div className="truncate px-3.5 py-2 text-[11px] text-muted">{g.sub}</div>}
+        </button>))}
+    </div>);
 }
 
 function GroupBar({ g }: { g: Group }) {

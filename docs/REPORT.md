@@ -211,3 +211,15 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Library view cycles Grid / List / Cards (big 16:9 cards: gradient title, duration, size, resolution, NEW / Watched / HD badges, progress bar, play button). Folders: Cards (2x2 thumbnail mosaic), Grid, List; setting `library.folderView`.
 - Videos inside a ZIP (Home > From ZIP): reads only the central directory (File.slice, ZIP64 ok), lists video/audio entries, extracts the chosen ones into the library folder `ZIP/<name>` (stored = zero-copy slice, deflate = DecompressionStream). Not supported: password ZIPs, other compression methods, WebViews without DecompressionStream. Verified on web with stored and deflated test ZIPs.
 - Videos that never start in the web engine (e.g. screen recordings 720x1600 without audio) or fail with decode/format error: new 6 s stall watchdog + error hook open them in the native Media3 player automatically (phone-scanned files only). NOT verifiable here: needs the real file on a phone.
+
+### Patch 44 - Open with HCC Player (files from other apps)
+- Manifest (CI step): MainActivity gets a VIEW intent-filter for video/* and audio/* (content: and file: schemes), so HCC Player appears in "Open with" of file managers, WhatsApp, browsers.
+- MainActivity captures the intent (also `onNewIntent` when the app is already open); plugin `takeOpenIntent()` hands it to JS once; `lib/openWith.ts` plays it in the native Media3 player (title = display name). Not added to the library, no resume position.
+- Limits: needs the native player in the build (CI fallback build without it shows a message); a content:// grant from the other app lasts only while the app is alive.
+- Manifest edit checked on a mock manifest; Java parse-checked; NOT tested on a phone (needs CI + a real "Open with").
+
+### Patch 45 - View mode in header + cards for grouped lists
+- Cause of "Cards view does nothing": with Group by name/folder (the default) the Library shows `GroupList`, which ignored the view setting; cards only applied inside an opened group or ungrouped lists.
+- GroupList now supports Grid (2 columns), List and Cards (big 16:9). 
+- Header: the single cycling icon is replaced by a visible Grid / List / Cards switch (aria "View mode"), always showing the active mode.
+- Verified on web (grouped list in all 3 modes, no console errors).

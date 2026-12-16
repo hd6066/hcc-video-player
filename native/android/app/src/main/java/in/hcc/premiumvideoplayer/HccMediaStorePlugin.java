@@ -345,6 +345,19 @@ public class HccMediaStorePlugin extends Plugin {
         });
     }
 
+    /** Returns (once) the file another app asked us to open. */
+    @PluginMethod
+    public void takeOpenIntent(PluginCall call) {
+        JSObject o = new JSObject();
+        if (MainActivity.viewUri != null) {
+            o.put("uri", MainActivity.viewUri);
+            o.put("name", MainActivity.viewName == null ? "Video" : MainActivity.viewName);
+            o.put("mime", MainActivity.viewMime == null ? "" : MainActivity.viewMime);
+            MainActivity.viewUri = null;
+        }
+        call.resolve(o);
+    }
+
     /* ---------- Native Media3 player (optional part of the build; located by name so the app still compiles without it) ---------- */
     @PluginMethod
     public void nativePlayerAvailable(PluginCall call) {

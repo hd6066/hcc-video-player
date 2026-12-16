@@ -6,7 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.util.Rational;
 import com.getcapacitor.BridgeActivity;
@@ -17,6 +20,38 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HccMediaStorePlugin.class);
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new MediaWebViewClient(getBridge()));
+        captureViewIntent(getIntent());
+    }
+
+    /* ---------- "Open with HCC Player" from file managers, WhatsApp, browsers ... ---------- */
+    static String viewUri, viewName, viewMime;
+
+    private void captureViewIntent(Intent in) {
+        if (in == null || !Intent.ACTION_VIEW.equals(in.getAction()) || in.getData() == null) return;
+        Uri u = in.getData();
+        viewUri = u.toString();
+        viewMime = in.getType();
+        viewName = null;
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) viewName = c.getString(0);
+        } catch (Exception ignored) {
+            // some providers refuse the query
+        }
+        if (viewName == null && u.getLastPathSegment() != null) viewName = u.getLastPathSegment();
+        setIntent(new Intent(Intent.ACTION_MAIN)); // do not re-open after a rotation / recreate
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        captureViewIntent(intent);
+        if (viewUri != null && getBridge() != null) {
+            try {
+                getBridge().triggerWindowJSEvent("hccopenintent", "{}");
+            } catch (Exception ignored) {
+                // web layer not ready: JS asks again at start
+            }
+        }
     }
 
     /** Home / recents pressed while a video plays: go to Picture-in-Picture if the user enabled it. */

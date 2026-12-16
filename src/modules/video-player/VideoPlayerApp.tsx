@@ -17,6 +17,7 @@ import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer } from './engine/player';
 import { setBackgroundGate } from './lib/mediastore';
 import { initBackButton } from './lib/backButton';
+import { initOpenWith } from './lib/openWith';
 import { clearThumbCache } from './lib/files';
 import { getSettings } from './settings';
 import { toast } from './lib/toast';
@@ -96,6 +97,7 @@ export function VideoPlayerApp() {
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
 
   useEffect(() => initBackButton(), []);
+  useEffect(() => initOpenWith(), []);
   useEffect(() => { setBackgroundGate(() => !document.hidden && !player.state.playing); }, []);
 
   useEffect(() => {

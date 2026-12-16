@@ -22,6 +22,7 @@ interface Plugin {
   renameMedia(o: { kind: string; id: number; name: string }): Promise<{ ok: boolean; name: string }>;
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
+  takeOpenIntent(): Promise<{ uri?: string; name?: string; mime?: string }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
   getVolume(): Promise<{ value: number }>;
   setVolume(o: { value: number }): Promise<void>;
