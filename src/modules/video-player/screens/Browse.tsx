@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
-import { MediaBrowser, openMedia } from '../ui/MediaViews';
+import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { nav, q, useBackGuard, useRoute } from '../lib/router';
 import { findDuplicates, removeMedia } from '../lib/files';
@@ -48,20 +48,44 @@ export function Folders() {
       <Section>
         <ToggleRow title="Show hidden folders" checked={lib.showHidden} onChange={(v) => patchSettings({ library: { showHidden: v } })} />
       </Section>
+      <div className="mb-3 flex gap-2">{([['cards', 'Cards'], ['grid', 'Grid'], ['list', 'List']] as const).map(([v, l]) => <button key={v} className={`chip ${lib.folderView === v ? 'chip-on' : ''}`} onClick={() => patchSettings({ library: { folderView: v } })}>{l}</button>)}</div>
       {visible.length === 0 ? <Empty icon={<Folder size={44} />} text="No folders yet. Add a folder from Home or Videos." /> : (
-        <div className={`flex flex-col gap-2 ${selecting ? 'pb-20' : ''}`}>
-          {visible.map(([f, items]) => (
-            <div key={f} className={`flex items-center gap-3 rounded-2xl p-3 ${sel.has(f) ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface'}`}>
-              {selecting && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/30">{sel.has(f) && <Check size={14} />}</span>}
-              <button className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                onPointerDown={() => { timer.current = window.setTimeout(() => { timer.current = -1; setMode(true); toggle(f); }, 500); }}
-                onPointerUp={() => clearTimeout(timer.current)} onPointerLeave={() => clearTimeout(timer.current)} onContextMenu={(e) => e.preventDefault()}
-                onClick={() => { if (timer.current === -1) { timer.current = undefined; return; } if (selecting) toggle(f); else nav(`/videos?f=${q(f)}`); }}>
-                <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
-                <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(items.reduce((a, m) => a + m.size, 0))} · {fmtTime(items.reduce((a, m) => a + (m.duration || 0), 0))}</div></div>
-              </button>
-              {!selecting && <button aria-label={lib.hiddenFolders.includes(f) ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{lib.hiddenFolders.includes(f) ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
-            </div>))}
+        <div className={`${lib.folderView === 'grid' ? 'grid grid-cols-2 gap-3' : 'flex flex-col'} ${lib.folderView === 'list' ? 'gap-2' : lib.folderView === 'cards' ? 'gap-4' : ''} ${selecting ? 'pb-20' : ''}`}>
+          {visible.map(([f, items]) => {
+            const gesture = {
+              onPointerDown: () => { timer.current = window.setTimeout(() => { timer.current = -1; setMode(true); toggle(f); }, 500); },
+              onPointerUp: () => clearTimeout(timer.current), onPointerLeave: () => clearTimeout(timer.current), onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+              onClick: () => { if (timer.current === -1) { timer.current = undefined; return; } if (selecting) toggle(f); else nav(`/videos?f=${q(f)}`); },
+            };
+            const size = items.reduce((a, m) => a + m.size, 0), dur = items.reduce((a, m) => a + (m.duration || 0), 0);
+            const hidden = lib.hiddenFolders.includes(f);
+            if (lib.folderView === 'list') return (
+              <div key={f} className={`flex items-center gap-3 rounded-2xl p-3 ${sel.has(f) ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface'}`}>
+                {selecting && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/30">{sel.has(f) && <Check size={14} />}</span>}
+                <button className="flex min-w-0 flex-1 items-center gap-3 text-left" {...gesture}>
+                  <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
+                  <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(size)} · {fmtTime(dur)}</div></div>
+                </button>
+                {!selecting && <button aria-label={hidden ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{hidden ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
+              </div>);
+            const big = lib.folderView === 'cards';
+            return (
+              <div key={f} className={`relative overflow-hidden rounded-3xl bg-surface shadow-lg shadow-black/40 ${sel.has(f) ? 'ring-2 ring-secondary' : ''}`}>
+                <button className="block w-full text-left active:opacity-90" {...gesture}>
+                  <div className={`relative grid grid-cols-2 gap-0.5 bg-black ${big ? 'h-44' : 'h-28'}`}>
+                    {items.slice(0, 4).map((m, i) => <div key={m.key} className={`min-h-0 overflow-hidden ${items.length === 1 ? 'col-span-2 row-span-2' : items.length === 2 ? 'row-span-2' : items.length === 3 && i === 0 ? 'row-span-2' : ''}`}><Thumb m={m} bare className="h-full w-full" /></div>)}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/20" />
+                    {selecting && <span className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel.has(f) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel.has(f) && <Check size={16} />}</span>}
+                    {hidden && <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px]">Hidden</span>}
+                    <div className="absolute inset-x-3 bottom-2.5">
+                      <div className={`truncate font-semibold drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{f.split('/').pop()}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-white/75">{items.length} files · {fmtSize(size)}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
+                    </div>
+                  </div>
+                  {big && <div className="truncate px-3.5 py-2 text-[11px] text-muted">{f}</div>}
+                </button>
+              </div>);
+          })}
         </div>)}
       <Section title="Tools"><Row title="Find duplicate files" sub="Same content hash, or same name and size" onClick={() => nav('/duplicates')} /></Section>
       {selecting && (

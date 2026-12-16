@@ -202,3 +202,12 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Folders screen: select folders (button or long-press, All), then Play, Information (combined for all files inside), Move (real on phone for device files, Patch 38; virtual for web-picked), Add to Collection, Add to playlist, Hide. Sort folders: A-Z, Biggest, Most files, Newest.
 - `MoveSheet` and `PlaylistPicker` are exported from Library.tsx and reused.
 - Verified on web (3 seeded folders: info sheet totals, selection stays after closing the sheet, no console errors). Real move not verifiable here.
+
+### Patch 42 - Dashboard part 2
+- New cards (screens/DashboardExtras.tsx): Insights (best hour/weekday, 30-day average, never-started videos, next badge), Pick up where you left (in-progress strip with progress), This week's goal (7 day dots), Best days (weekday average, 12 weeks), Achievements (10 badges with progress: streaks, hours watched, finished, goal days), Storage by folder (tap opens the folder), Video quality split.
+- All numbers come from local data (daily, history, positions, media); single emerald hue. Verified on web with seeded data, no console errors. Not tested on a phone.
+
+### Patch 43 - Card views, ZIP videos, stuck-video fallback
+- Library view cycles Grid / List / Cards (big 16:9 cards: gradient title, duration, size, resolution, NEW / Watched / HD badges, progress bar, play button). Folders: Cards (2x2 thumbnail mosaic), Grid, List; setting `library.folderView`.
+- Videos inside a ZIP (Home > From ZIP): reads only the central directory (File.slice, ZIP64 ok), lists video/audio entries, extracts the chosen ones into the library folder `ZIP/<name>` (stored = zero-copy slice, deflate = DecompressionStream). Not supported: password ZIPs, other compression methods, WebViews without DecompressionStream. Verified on web with stored and deflated test ZIPs.
+- Videos that never start in the web engine (e.g. screen recordings 720x1600 without audio) or fail with decode/format error: new 6 s stall watchdog + error hook open them in the native Media3 player automatically (phone-scanned files only). NOT verifiable here: needs the real file on a phone.

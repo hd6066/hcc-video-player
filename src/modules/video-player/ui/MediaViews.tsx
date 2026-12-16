@@ -35,7 +35,7 @@ function saveThumbLater(key: string, blob: Blob) {
 }
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-export function Thumb({ m, className = '' }: { m: MediaItem; className?: string }) {
+export function Thumb({ m, className = '', bare = false }: { m: MediaItem; className?: string; bare?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string>();
   const [visible, setVisible] = useState(false);
@@ -90,7 +90,7 @@ export function Thumb({ m, className = '' }: { m: MediaItem; className?: string 
         : nativeId && nativeImg === 'try' ? <img src={`/_hcc_thumb_/${nativeId}`} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} onError={() => setNativeImg('bad')} />
         : live === 'ready' && !src ? <div className="h-full w-full bg-surface2" />
         : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} className={live === 'loading' ? 'animate-pulse' : ''} />}</div>}
-      {m.duration > 0 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px]">{fmtTime(m.duration)}</span>}
+      {!bare && m.duration > 0 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px]">{fmtTime(m.duration)}</span>}
       {m.unsupported ? <span className="absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[9px] font-semibold text-black">Web can't decode</span> : null}
     </div>
   );
@@ -104,7 +104,7 @@ export function usePositions() {
 }
 
 export interface BrowserProps {
-  items: MediaItem[]; view: 'grid' | 'list'; selecting: boolean; selected: Set<string>;
+  items: MediaItem[]; view: 'grid' | 'list' | 'cards'; selecting: boolean; selected: Set<string>;
   onToggle: (k: string) => void; onLongPress: (k: string) => void; queue: string[];
 }
 
@@ -146,6 +146,41 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
   const prog = (m: MediaItem) => { const p = pos.get(m.key); return p && !p.completed && m.duration ? p.position / m.duration : 0; };
   const sel = (m: MediaItem) => selected.has(m.key);
 
+  if (view === 'cards') {
+    const q = (m: MediaItem) => (m.kind === 'video' && m.height ? (Math.min(m.width, m.height) >= 2000 ? '4K' : Math.min(m.width, m.height) >= 1000 ? 'FHD' : Math.min(m.width, m.height) >= 700 ? 'HD' : '') : '');
+    return (
+      <div className="flex flex-col gap-4">
+        {items.map((m) => {
+          const p = pos.get(m.key); const done = !!p?.completed; const fresh = Date.now() - m.addedAt < 3 * 86_400_000 && !p;
+          return (
+            <button key={m.key} {...handlers(m)} className={`group relative overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+              <div className="relative">
+                <Thumb m={m} bare className="aspect-video w-full" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30" />
+                <div className="absolute left-3 top-3 flex gap-1.5">
+                  {fresh && <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-black">NEW</span>}
+                  {q(m) && <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold backdrop-blur">{q(m)}</span>}
+                  {done && <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-secondary backdrop-blur">Watched</span>}
+                </div>
+                {selecting ? <span className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel(m) && <Check size={16} />}</span>
+                  : m.favorite ? <Heart size={18} className="absolute right-3 top-3 fill-secondary text-secondary" /> : null}
+                <span className="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-full bg-primary/90 opacity-95 shadow-lg"><Play size={18} className="ml-0.5 fill-white" /></span>
+                <div className="absolute inset-x-3 bottom-3 pr-14">
+                  <div className="line-clamp-2 text-sm font-semibold leading-snug drop-shadow">{m.name}</div>
+                  <div className="mt-1 flex items-center gap-2 text-[11px] text-white/75">
+                    {m.duration > 0 && <span>{fmtTime(m.duration)}</span>}<span>{fmtSize(m.size)}</span>{m.height ? <span>{m.width}×{m.height}</span> : null}
+                  </div>
+                </div>
+                {prog(m) > 0 && <div className="absolute inset-x-0 bottom-0 h-1 bg-black/50"><div className="h-full bg-secondary" style={{ width: `${prog(m) * 100}%` }} /></div>}
+              </div>
+              <div className="truncate px-3.5 py-2 text-[11px] text-muted">{m.folder || 'No folder'}</div>
+            </button>
+          );
+        })}
+        {sentinel}
+      </div>
+    );
+  }
   if (view === 'grid') {
     return (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">

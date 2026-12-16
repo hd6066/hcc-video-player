@@ -8,10 +8,11 @@ import { patchSettings, useSettings } from '../settings';
 import { fmtSize, download } from '../lib/util';
 import { toast } from '../lib/toast';
 import type { MediaItem } from '../types';
+import { DashboardExtras } from './DashboardExtras';
 
-const DAY = 86400000;
-const dayKey = (t: number) => new Date(t).toISOString().slice(0, 10);
-const fmtDur = (sec: number) => {
+export const DAY = 86400000;
+export const dayKey = (t: number) => new Date(t).toISOString().slice(0, 10);
+export const fmtDur = (sec: number) => {
   const m = Math.round(sec / 60);
   if (m < 1) return sec > 0 ? '<1m' : '0m';
   if (m < 60) return `${m}m`;
@@ -19,7 +20,7 @@ const fmtDur = (sec: number) => {
   return r ? `${h}h ${r}m` : `${h}h`;
 };
 
-function Card({ title, right, children, className = '' }: { title?: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Card({ title, right, children, className = '' }: { title?: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
     <section className={`mb-3 rounded-3xl bg-surface p-4 ${className}`}>
       {(title || right) && <div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">{title}</h2>{right}</div>}
@@ -239,6 +240,7 @@ export default function Dashboard() {
           </div>
         </div>
       </Card>
+      <DashboardExtras data={data!} goalSec={goalSec} />
       <button onClick={exportCsv} className="mx-auto mb-3 block rounded-full bg-surface px-4 py-2 text-xs text-secondary active:scale-95">Export watch time (CSV)</button>
       <p className="px-2 pb-2 text-center text-[11px] text-muted">Stats sirf is device par store hote hain. Private videos aur Private mode count nahi hote.</p>
     </Screen>

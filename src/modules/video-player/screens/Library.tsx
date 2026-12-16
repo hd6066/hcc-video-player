@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
@@ -130,7 +130,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       <button aria-label="Search" onClick={() => setShowSearch((v) => !v)} className="rounded-full bg-surface p-2"><Search size={18} /></button>
       {mode === 'all' && <button aria-label="Group by" onClick={() => setGroupSheet(true)} className={`rounded-full p-2 ${lib.groupBy !== 'none' ? 'bg-primary' : 'bg-surface'}`}><Layers size={18} /></button>}
       <button aria-label="Sort" onClick={() => setSortOpen(true)} className="rounded-full bg-surface p-2"><ArrowDownUp size={18} /></button>
-      <button aria-label="Toggle view" onClick={() => patchSettings({ library: { view: lib.view === 'grid' ? 'list' : 'grid' } })} className="rounded-full bg-surface p-2">{lib.view === 'grid' ? <List size={18} /> : <Grid2X2 size={18} />}</button>
+      <button aria-label="Toggle view" onClick={() => { const n = lib.view === 'grid' ? 'list' : lib.view === 'list' ? 'cards' : 'grid'; patchSettings({ library: { view: n } }); toast(n === 'cards' ? 'Cards view' : n === 'list' ? 'List view' : 'Grid view', 1200); }} className="rounded-full bg-surface p-2">{lib.view === 'grid' ? <List size={18} /> : lib.view === 'list' ? <GalleryVertical size={18} /> : <Grid2X2 size={18} />}</button>
     </div>
   );
 

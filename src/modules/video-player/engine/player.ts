@@ -140,6 +140,21 @@ class Player {
     v.requestVideoFrameCallback(cb);
   }
 
+  /** Local video that was started but never moved (no audio track + undecodable picture, e.g. some screen recordings): hand it to the native player. */
+  private armStall(token: number) {
+    setTimeout(() => {
+      if (token !== this.openToken) return;
+      const v = this.video, st = this.state, it = st.item;
+      if (!it || it.kind !== 'video' || st.live || st.audioOnly || it.source === 'url' || this.noPicChecked) return;
+      if (!st.playing || document.hidden || v.seeking || st.error) return;
+      if (v.currentTime > 0.3 && v.videoWidth) return;
+      this.noPicChecked = true;
+      v.pause();
+      this.set({ playing: false, buffering: false, error: { code: 'novideo', title: 'This video does not start here', detail: 'The built-in web engine could not start this file (some screen recordings and unusual encodes). The native player can usually play it.' } });
+      try { this.onNoPicture?.(it); } catch { /* ignore */ }
+    }, 6000);
+  }
+
   /** Audio runs but no video frame was ever presented -> the picture cannot be decoded by the WebView. */
   private checkPicture() {
     const v = this.video as Any, st = this.state, it = st.item;
@@ -226,6 +241,11 @@ class Player {
       setTimeout(() => { if (this.video !== v) return; const src = v.src; v.src = src; v.currentTime = at; void v.play().catch(() => 0); }, wait);
       return;
     }
+    if ((v.error?.code === 3 || v.error?.code === 4) && st.item?.kind === 'video' && !st.live && st.item.source !== 'url') {
+      this.set({ buffering: false, error: { ...e } });
+      try { this.onNoPicture?.(st.item); } catch { /* ignore */ }
+      return;
+    }
     this.set({ error: { ...e, retry: v.error?.code === 2, relink: st.item?.source === 'local' && !st.item.stored && v.error?.code === 4 ? false : false }, buffering: false });
   }
 
@@ -249,7 +269,7 @@ class Player {
       sleepAt: this.state.sleepAt, sleepEnd: this.state.sleepEnd, introS: skip?.introS ?? null, introE: skip?.introE ?? null, outroS: skip?.outroS ?? null,
       audioOnly: item.kind === 'audio', vid: this.state.vid + 1, brightness: this.state.brightness,
     });
-    this.noPicChecked = false; this.frames = 0; this.watchFrames();
+    this.noPicChecked = false; this.frames = 0; this.watchFrames(); this.armStall(token);
     v.defaultPlaybackRate = this.state.speed; v.playbackRate = this.state.speed; v.volume = clamp(s.audio.volume, 0, 1);
     (v as Any).preservesPitch = true;
 

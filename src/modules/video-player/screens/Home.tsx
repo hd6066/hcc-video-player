@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap, LayoutDashboard, Folders } from 'lucide-react';
+import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap, LayoutDashboard, Folders, FileArchive } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
 import { leaveSafeMode, useSafeMode, useThumbProgress } from '../lib/mediastore';
 import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
+import { ZipSheet } from '../ui/ZipSheet';
 import { useSettings } from '../settings';
 import type { MediaItem } from '../types';
 import { fmtSize, fmtTime } from '../lib/util';
@@ -56,6 +57,7 @@ export default function Home() {
   const resume = cont[0];
   const rp = resume ? pos.get(resume.key) : undefined;
   const [upd, setUpd] = useState<UpdateInfo | null>(null);
+  const [zipOpen, setZipOpen] = useState(false);
   useEffect(() => { void autoCheck().then(setUpd); }, []);
 
   const tile = (icon: React.ReactNode, label: string, on: () => void) => (
@@ -63,9 +65,11 @@ export default function Home() {
 
   return (
     <Screen title="HCC Player" noBack>
+      <ZipSheet open={zipOpen} onClose={() => setZipOpen(false)} />
       <div className="mb-4 grid grid-cols-4 gap-2">
         {tile(<FilePlus2 />, 'Add files', addFiles)}
         {tile(<FolderPlus />, 'Add folder', addFolder)}
+        {tile(<FileArchive />, 'From ZIP', () => setZipOpen(true))}
         {cfg.admin.features.streaming && tile(<Globe />, 'Network', () => nav('/network'))}
         {tile(<Music />, 'Audio', () => nav('/audio'))}
         {tile(<ListMusic />, 'Playlists', () => nav('/playlists'))}
