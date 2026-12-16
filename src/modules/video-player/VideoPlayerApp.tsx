@@ -1,3 +1,4 @@
+import { GlobalSearch } from './screens/GlobalSearch';
 import { CollectionsRoute } from './screens/Collections';
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Home as HomeIcon, Film, Music2, ListVideo, Settings as Cog } from 'lucide-react';
@@ -72,6 +73,7 @@ function Routes() {
     case 'favorites': return <Library mode="favorites" title="Favorites" />;
     case 'folders': return <Folders />;
     case 'collections': return <CollectionsRoute />;
+    case 'search': return <GlobalSearch />;
     case 'playlists': return <Playlists />;
     case 'playlist': return <PlaylistDetail />;
     case 'queue': return <QueueScreen />;
@@ -160,12 +162,12 @@ export function VideoPlayerApp() {
       )}
       {showNav && <MiniBar />}
       {showNav && (
-        <nav className="safe-b fixed inset-x-0 bottom-0 z-50 flex border-t border-white/5 bg-bg/95 backdrop-blur">
+        <nav className="safe-b glass fixed inset-x-0 bottom-0 z-50 flex border-t border-white/5">
           {TABS.map(({ to, label, icon: Icon }) => {
             const on = to === '/' ? path === '/' : path.startsWith(to);
             return (
-              <button key={to} onClick={() => nav(to)} className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] ${on ? 'text-secondary' : 'text-muted'}`}>
-                <Icon size={21} />{label}
+              <button key={to} onClick={() => nav(to)} aria-current={on ? 'page' : undefined} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium transition active:scale-90 ${on ? 'text-secondary' : 'text-muted'}`}>
+                <span className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${on ? 'bg-primary/25' : ''}`}><Icon size={20} strokeWidth={on ? 2.4 : 1.9} /></span>{label}
               </button>
             );
           })}

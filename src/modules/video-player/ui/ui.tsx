@@ -16,12 +16,12 @@ export function Screen({ title, children, actions, onBack, noBack }: { title: st
     return () => { cancelAnimationFrame(raf); el.removeEventListener('scroll', on); };
   }, []);
   return (
-    <div className="flex h-full flex-col bg-bg">
-      <header className="safe-t flex items-center gap-2 px-3 pb-2 pt-3">
+    <div className="flex h-full animate-pageIn flex-col bg-bg">
+      <header className="safe-t flex items-center gap-2 px-3 pb-2.5 pt-3">
         {!noBack && (
           <button aria-label="Back" onClick={onBack ?? back} className="rounded-full bg-surface p-2 active:scale-90"><ChevronLeft size={20} /></button>
         )}
-        <h1 className="flex-1 truncate text-lg font-semibold">{title}</h1>
+        <h1 className="flex-1 truncate text-[19px] font-bold tracking-tight">{title}</h1>
         {actions}
       </header>
       <div ref={scroller} className="flex-1 overflow-y-auto px-3 pb-28">{children}</div>
@@ -67,7 +67,7 @@ export function Row({ icon, title, sub, right, onClick, disabled }: { icon?: Rea
   const Tag = onClick && !disabled ? 'button' : 'div';
   return (
     <Tag onClick={onClick} className={`flex w-full items-center gap-3 px-4 py-3 text-left ${disabled ? 'opacity-50' : ''} ${onClick && !disabled ? 'active:bg-white/5' : ''}`}>
-      {icon && <span className="text-secondary">{icon}</span>}
+      {icon && <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary/35 to-primary/10 text-secondary ring-1 ring-white/5 [&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>}
       <span className="min-w-0 flex-1">
         <span className="block text-sm">{title}</span>
         {sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}
@@ -109,7 +109,7 @@ export const Unavailable = ({ title, why }: { title: string; why: string }) =>
 export function Empty({ icon, text, action }: { icon?: ReactNode; text: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted">
-      <div className="text-muted/60">{icon}</div><p className="max-w-xs">{text}</p>{action}
+      {icon && <div className="flex h-24 w-24 items-center justify-center rounded-full bg-surface text-muted/70 shadow-inner ring-1 ring-white/5">{icon}</div>}<p className="max-w-xs leading-relaxed">{text}</p>{action}
     </div>
   );
 }

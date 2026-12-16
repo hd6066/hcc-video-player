@@ -13,9 +13,11 @@ export default {
       },
       keyframes: {
         fadeUp: { '0%': { opacity: 0, transform: 'translateY(8px)' }, '100%': { opacity: 1, transform: 'none' } },
+        shimmer: { '0%': { backgroundPosition: '200% 0' }, '100%': { backgroundPosition: '-200% 0' } },
+        pageIn: { '0%': { opacity: 0, transform: 'translateX(10px)' }, '100%': { opacity: 1, transform: 'none' } },
         pulseRing: { '0%': { transform: 'scale(.6)', opacity: 0.8 }, '100%': { transform: 'scale(1.6)', opacity: 0 } },
       },
-      animation: { fadeUp: 'fadeUp .25s ease-out', pulseRing: 'pulseRing .6s ease-out' },
+      animation: { pageIn: 'pageIn .22s ease-out', fadeUp: 'fadeUp .25s ease-out', pulseRing: 'pulseRing .6s ease-out' },
     },
   },
   plugins: [],

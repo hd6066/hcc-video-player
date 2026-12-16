@@ -22,6 +22,7 @@ interface Plugin {
   renameMedia(o: { kind: string; id: number; name: string }): Promise<{ ok: boolean; name: string }>;
   trashMedia(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean }>;
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
+  openExternal(o: { kind: string; id: number }): Promise<void>;
   takeOpenIntent(): Promise<{ uri?: string; name?: string; mime?: string }>;
   openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string> }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string }>;
   getVolume(): Promise<{ value: number }>;
@@ -225,4 +226,11 @@ export async function moveDeviceMedia(keys: string[], to: string): Promise<numbe
   const folder = to.replace(/\/+$/, '');
   if (r.moved > 0) await db.media.where('key').anyOf(keys).modify({ folder });
   return r.moved;
+}
+
+/** Hand a phone-scanned file to another player app (VLC, MX Player ...). */
+export async function openInOtherApp(key: string): Promise<void> {
+  const [, kind, id] = key.split(':');
+  if (key.startsWith('ms:') && id) await P.openExternal({ kind, id: Number(id) });
+  else throw new Error('Only files found by the device scan can be opened in another app.');
 }

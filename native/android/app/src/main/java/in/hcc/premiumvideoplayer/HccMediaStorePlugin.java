@@ -345,6 +345,27 @@ public class HccMediaStorePlugin extends Plugin {
         });
     }
 
+    /** Open a device file in another player app (chooser). */
+    @PluginMethod
+    public void openExternal(PluginCall call) {
+        try {
+            Long id = call.getLong("id");
+            boolean audio = "audio".equals(call.getString("kind", "video"));
+            if (id == null) { call.reject("id required"); return; }
+            Uri base = audio ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            Uri u = ContentUris.withAppendedId(base, id);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(u, audio ? "audio/*" : "video/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent ch = Intent.createChooser(i, "Open with");
+            ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(ch);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("No app could open this file: " + e.getMessage());
+        }
+    }
+
     /** Returns (once) the file another app asked us to open. */
     @PluginMethod
     public void takeOpenIntent(PluginCall call) {

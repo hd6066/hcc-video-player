@@ -14,6 +14,7 @@ Status date: Phase 10 of 10 patched. Everything below marked "web" was verified 
 - Educational mode: notes, bookmarks, chapters, doubts, quiz with pop-up, formulas, PDF attachments, teacher comments (local), completion and analytics, revision playlist.
 - AI (optional): summary, transcript search, ask, chapters, subtitle translation via a backend function you deploy yourself.
 - Backup/restore of settings and playlists, custom themes, playback profiles.
+- Later phases (23-47): Dashboard with goals, achievements and insights; auto-PiP over other apps; Back-button state memory; native overlay controls; real rename and real Move of device files (MediaStore); selection Info, Smart select, Collections (files + playlists) and Smart Collections; folder selection; Grid/List/Cards views for files, groups and folders; videos inside ZIP files; "Open with HCC Player" from other apps and "Open in another app" from the library; Global search; settings search; premium Home and navigation polish.
 
 ## Modified Files
 Whole project is new under src/modules/video-player, native/android (copied into android/ by CI), supabase/functions/video-ai, .github/workflows/android.yml, capacitor.config.ts, docs. Per-phase changes are in the Patch log below.
@@ -33,8 +34,8 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 ## Unsupported / Not Implemented
 - A full native engine inside our own controls. Phase 11 adds a separate Media3/ExoPlayer screen only for MKV/TS/FLV/MPG (see Phase 11 in the patch log); AVI and WMV still unsupported, no manual hardware/software decoder choice, no 8K/HDR guarantees
 - Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
-- Real rename/move of device files. Real delete exists since Phase 12 (Move to Trash, Android 11+ only)
-- Chromecast, DLNA/UPnP, external player hand-off, multi-window, floating player outside the app, virtualizer
+- Rename and Move of device files exist since Phases 28/38 but are NOT verified on a phone (Move: Android 10+, destinations only Movies/DCIM/Download for video, Music/Download/Podcasts for audio). Delete is Move to Trash, Android 11+ only
+- Chromecast and DLNA/UPnP (need the Google Cast SDK / a UPnP stack and real TVs to test; deliberately not faked), system-wide floating player over other apps (needs the draw-over-apps permission), multi-window beyond what Android gives for free, virtualizer
 - Speech-to-text, cloud sync, teacher-to-student sharing
 - Study Hub and Smart Quiz: adapter only (integration/hccBridge.ts, quizzes export as hcc-quiz-v1 JSON)
 - Plain MP4 with custom request headers on web; DASH over CORS-blocked hosts
@@ -49,7 +50,7 @@ Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, 
 ## Remaining Work
 1. Confirm every "native" item above on a real phone and fix what fails.
 2. Confirm the Phase 11 native player on a phone; if it works, consider embedding it behind our own controls instead of a separate screen.
-3. Real device file rename/move (delete-to-Trash exists, see Phase 12).
+3. Verify real rename / Move / Open with / Open in another app on a phone.
 4. Deploy the AI function and test with a real provider.
 5. Connect Study Hub and Smart Quiz through the bridge; cloud sync for teacher content.
 6. Test on low-end hardware, large files, low-memory kills.
@@ -223,3 +224,18 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - GroupList now supports Grid (2 columns), List and Cards (big 16:9). 
 - Header: the single cycling icon is replaced by a visible Grid / List / Cards switch (aria "View mode"), always showing the active mode.
 - Verified on web (grouped list in all 3 modes, no console errors).
+
+### Patch 46 - Global search
+- New screen `/search` (Home tile "Search"): one box over file names, folders, playlists, collections, bookmarks/doubts/chapters and notes. All words must match; results grouped; bookmarks and notes open the video at their timestamp. Private-folder files are excluded. The typed text is kept when you go back (useKept).
+- Verified on web with seeded data (3 groups found, bookmark opens the player at `#/play`), no console errors.
+
+### Patch 47 - Premium design pass + open in another app
+- Home: hero "Continue watching" card first (large picture, time left, progress), goal card, then quick actions as gradient icon chips; rails with larger cards, 2-line titles, "See all" pills, hidden scrollbars.
+- Global: glass bottom navigation with active pill, bolder headers, page transition animation, reusable `.card`, `.glass`, `.skeleton`, reduced-motion support.
+- "Open in another app" button in the selection bar (one phone-scanned file): chooser with VLC, MX Player etc. (native `openExternal`, ACTION_VIEW with read grant). Java parse-checked; not tested on a phone.
+- Verified Home on web at 412 px with seeded data, no console errors.
+
+### Patch 48 - Design pass 2
+- Playlists are cards with a 2x2 thumbnail cover, item count, total time and a one-tap Play button.
+- Settings and every list `Row` with an icon now use the gradient icon chip; empty screens use a larger icon circle; the library shows shimmer skeleton cards while it loads.
+- Verified on web (Playlists, Settings screenshots), no console errors.

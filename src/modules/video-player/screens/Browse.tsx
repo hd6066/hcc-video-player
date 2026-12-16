@@ -109,15 +109,26 @@ export function Playlists() {
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
   const media = useLiveQuery(() => db.media.toArray(), [], [] as MediaItem[]);
   const dur = useMemo(() => new Map(media.map((m) => [m.key, m.duration || 0])), [media]);
+  const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   return (
     <Screen title="Playlists" noBack actions={<button aria-label="New playlist" className="rounded-full bg-primary p-2" onClick={() => setOpen(true)}><Plus size={18} /></button>}>
       {lists.length === 0 ? <Empty icon={<ListMusic size={44} />} text="No playlists. Create one here, or select items in the library and use Add to playlist." /> : (
-        <div className="flex flex-col gap-2">{lists.map((p) => (
-          <button key={p.id} onClick={() => nav(`/playlist/${p.id}`)} className="flex items-center gap-3 rounded-2xl bg-surface p-3 text-left">
-            <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><ListMusic size={22} /></div>
-            <div className="flex-1"><div className="text-sm font-medium">{p.name}</div><div className="text-xs text-muted">{p.keys.length} items · {fmtTime(p.keys.reduce((t, k) => t + (dur.get(k) ?? 0), 0))}</div></div></button>))}</div>)}
+        <div className="flex flex-col gap-3">{lists.map((p) => {
+          const its = p.keys.map((k) => byKey.get(k)).filter(Boolean) as MediaItem[];
+          return (
+            <div key={p.id} className="card flex items-center gap-3 p-2.5">
+              <button onClick={() => nav(`/playlist/${p.id}`)} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-80">
+                <div className="grid h-[72px] w-[72px] shrink-0 grid-cols-2 gap-px overflow-hidden rounded-2xl bg-surface2">
+                  {its.slice(0, 4).map((m, i) => <div key={m.key} className={`min-h-0 overflow-hidden ${its.length === 1 ? 'col-span-2 row-span-2' : its.length === 2 || (its.length === 3 && i === 0) ? 'row-span-2' : ''}`}><Thumb m={m} bare className="h-full w-full" /></div>)}
+                  {its.length === 0 && <div className="col-span-2 row-span-2 flex items-center justify-center text-secondary"><ListMusic size={24} /></div>}
+                </div>
+                <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{p.name}</div><div className="text-xs text-muted">{p.keys.length} items · {fmtTime(p.keys.reduce((t, k) => t + (dur.get(k) ?? 0), 0))}</div></div>
+              </button>
+              <button aria-label={`Play ${p.name}`} disabled={!its.length} onClick={() => openMedia(its[0], its.map((m) => m.key))} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary disabled:opacity-30 active:scale-90"><Play size={16} className="ml-0.5 fill-white" /></button>
+            </div>);
+        })}</div>)}
       <Sheet open={open} onClose={() => setOpen(false)} title="New playlist">
         <input className="input mb-3" autoFocus placeholder="Playlist name" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn btn-primary w-full" onClick={async () => { if (name.trim()) { await db.playlists.add({ name: name.trim(), keys: [], createdAt: Date.now() }); setName(''); setOpen(false); } }}>Create</button>
