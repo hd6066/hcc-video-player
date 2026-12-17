@@ -11,7 +11,7 @@ import { nav, useKept } from '../lib/router';
 import { requestThumb } from '../lib/mediastore';
 
 export async function openMedia(m: MediaItem, queue: string[]) {
-  if (await shouldUseNative(m) && (await playNative(m))) return; // MKV/TS/FLV on Android: native Media3 screen
+  if (await shouldUseNative(m) && (await playNative(m, queue))) return; // MKV/TS/FLV on Android: native Media3 screen
   void player.open(m.key, { queue, mode: 'full' });
   nav('/play');
 }

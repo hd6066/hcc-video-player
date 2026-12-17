@@ -37,9 +37,12 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -53,6 +56,40 @@ public class NativePlayerActivity extends Activity {
     private boolean ended = false;
     private String error = "";
     private boolean finishing = false;
+
+    /* ---- playlist: every item keeps its own position so resume works for each ---- */
+    private long[] qPos = new long[0];
+    private long[] qDur = new long[0];
+    private boolean[] qDone = new boolean[0];
+    private TextView titleView;
+    private TextView sleepChip;
+    private int sleepIdx = 0;
+    private final int[] sleepMin = {0, 15, 30, 60};
+    private final Runnable sleepRun = new Runnable() {
+        @Override
+        public void run() {
+            if (player != null) player.pause();
+            Toast.makeText(NativePlayerActivity.this, "Sleep timer: paused", Toast.LENGTH_LONG).show();
+            sleepIdx = 0;
+            if (sleepChip != null) sleepChip.setText("Sleep");
+        }
+    };
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            recordPosition();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    private void recordPosition() {
+        if (player == null) return;
+        int i = player.getCurrentMediaItemIndex();
+        if (i < 0 || i >= qPos.length) return;
+        long d = player.getDuration();
+        qPos[i] = player.getCurrentPosition();
+        if (d > 0) qDur[i] = d;
+    }
 
     /* ---- same extras as the web player: fit mode, speed, rotation, lock, PiP, swipe volume/brightness, double-tap seek ---- */
     private FrameLayout root;
@@ -105,6 +142,7 @@ public class NativePlayerActivity extends Activity {
         TextView back = chip("\u2190", v -> finishWithResult());
         bar.addView(back, cp);
         TextView name = new TextView(this);
+        titleView = name;
         name.setText(title != null ? title : "");
         name.setTextColor(Color.WHITE);
         name.setSingleLine(true);
@@ -114,6 +152,14 @@ public class NativePlayerActivity extends Activity {
         np.setMargins(dp(8), 0, dp(8), 0);
         bar.addView(name, np);
 
+        bar.addView(chip("TV", v -> castToTv()), cp);
+        bar.addView(chip("Cast", v -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_CAST_SETTINGS));
+            } catch (Exception e) {
+                Toast.makeText(this, "Screen cast settings not found on this phone", Toast.LENGTH_SHORT).show();
+            }
+        }), cp);
         fitChip = chip("Fit", v -> {
             fitMode = (fitMode + 1) % 3;
             int mode = fitMode == 0 ? AspectRatioFrameLayout.RESIZE_MODE_FIT : fitMode == 1 ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : AspectRatioFrameLayout.RESIZE_MODE_FILL;
@@ -138,6 +184,19 @@ public class NativePlayerActivity extends Activity {
             }
         });
         bar.addView(rotChip, cp);
+        sleepChip = chip("Sleep", v -> {
+            sleepIdx = (sleepIdx + 1) % sleepMin.length;
+            ui.removeCallbacks(sleepRun);
+            if (sleepMin[sleepIdx] > 0) {
+                ui.postDelayed(sleepRun, sleepMin[sleepIdx] * 60_000L);
+                sleepChip.setText(sleepMin[sleepIdx] + "m");
+                showHud("Sleep in " + sleepMin[sleepIdx] + " min");
+            } else {
+                sleepChip.setText("Sleep");
+                showHud("Sleep timer off");
+            }
+        });
+        bar.addView(sleepChip, cp);
         if (Build.VERSION.SDK_INT >= 26) bar.addView(chip("PiP", v -> enterPip()), cp);
         bar.addView(chip("Lock", v -> setLocked(true)), cp);
 
@@ -258,6 +317,86 @@ public class NativePlayerActivity extends Activity {
         }
     }
 
+
+    private HccDlna.Dev tvDev;
+    private android.media.session.MediaSession msession;
+
+    /** Finds DLNA / UPnP TVs on the Wi-Fi and sends the current video to the chosen one. */
+    private void castToTv() {
+        if (player == null) return;
+        final String uriS = player.getCurrentMediaItem() != null && player.getCurrentMediaItem().localConfiguration != null ? player.getCurrentMediaItem().localConfiguration.uri.toString() : null;
+        if (uriS == null) return;
+        final String title = player.getMediaMetadata().title != null ? player.getMediaMetadata().title.toString() : "Video";
+        final long pos = player.getCurrentPosition();
+        Toast.makeText(this, "Searching for TVs on Wi-Fi...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final java.util.List<HccDlna.Dev> devs = HccDlna.discover(this);
+            ui.post(() -> {
+                if (isFinishing()) return;
+                if (devs.isEmpty()) {
+                    Toast.makeText(this, "No DLNA TV found. Phone and TV must be on the same Wi-Fi and the TV's DLNA / media renderer must be on.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String[] names = new String[devs.size()];
+                for (int i = 0; i < names.length; i++) names[i] = devs.get(i).name;
+                new android.app.AlertDialog.Builder(this).setTitle("Play on TV").setItems(names, (dlg, which) -> {
+                    final HccDlna.Dev d = devs.get(which);
+                    new Thread(() -> {
+                        try {
+                            HccDlna.play(this, d, Uri.parse(uriS), title, pos);
+                            tvDev = d;
+                            ui.post(() -> {
+                                if (player != null) player.pause();
+                                Toast.makeText(this, "Playing on " + d.name + ". Keep this screen open; press TV again to pick another TV.", Toast.LENGTH_LONG).show();
+                            });
+                        } catch (Exception e) {
+                            ui.post(() -> Toast.makeText(this, "TV could not play it: " + e.getMessage() + " (many TVs cannot play MKV/HEVC over DLNA)", Toast.LENGTH_LONG).show());
+                        }
+                    }).start();
+                }).setNegativeButton("Cancel", null).show();
+            });
+        }).start();
+    }
+
+    /** Lock-screen / notification / Bluetooth-headset controls through the framework MediaSession. */
+    private void startSession() {
+        try {
+            msession = new android.media.session.MediaSession(this, "HCC");
+            msession.setCallback(new android.media.session.MediaSession.Callback() {
+                @Override public void onPlay() { if (player != null) player.play(); }
+                @Override public void onPause() { if (player != null) player.pause(); }
+                @Override public void onSkipToNext() { if (player != null) player.seekToNextMediaItem(); }
+                @Override public void onSkipToPrevious() { if (player != null) player.seekToPreviousMediaItem(); }
+                @Override public void onSeekTo(long p) { if (player != null) player.seekTo(p); }
+            });
+            msession.setActive(true);
+            ui.post(sessionTick);
+        } catch (Exception ignored) {
+            msession = null;
+        }
+    }
+
+    private final Runnable sessionTick = new Runnable() {
+        @Override
+        public void run() {
+            if (msession == null || player == null) return;
+            try {
+                boolean pl = player.isPlaying();
+                long acts = android.media.session.PlaybackState.ACTION_PLAY | android.media.session.PlaybackState.ACTION_PAUSE | android.media.session.PlaybackState.ACTION_PLAY_PAUSE
+                    | android.media.session.PlaybackState.ACTION_SEEK_TO | android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT | android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+                msession.setPlaybackState(new android.media.session.PlaybackState.Builder().setActions(acts)
+                    .setState(pl ? android.media.session.PlaybackState.STATE_PLAYING : android.media.session.PlaybackState.STATE_PAUSED, player.getCurrentPosition(), pl ? player.getPlaybackParameters().speed : 0f).build());
+                CharSequence t = player.getMediaMetadata().title;
+                msession.setMetadata(new android.media.MediaMetadata.Builder()
+                    .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, t != null ? t.toString() : "Video")
+                    .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, Math.max(0, player.getDuration())).build());
+            } catch (Exception ignored) {
+                // session is cosmetic
+            }
+            ui.postDelayed(this, 1000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -294,10 +433,11 @@ public class NativePlayerActivity extends Activity {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
         DefaultDataSource.Factory ds = new DefaultDataSource.Factory(this, http);
-        player = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+        player = new ExoPlayer.Builder(this, new HccRenderersFactory(this, in.getStringExtra("decoder")))
             .setMediaSourceFactory(new DefaultMediaSourceFactory(ds))
             .build();
         view.setPlayer(player);
+        startSession();
         player.addListener(new Player.Listener() {
             @Override
             public void onVideoSizeChanged(VideoSize s) {
@@ -307,8 +447,21 @@ public class NativePlayerActivity extends Activity {
             }
 
             @Override
+            public void onMediaItemTransition(MediaItem mi, int reason) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    int prev = player.getCurrentMediaItemIndex() - 1;
+                    if (prev >= 0 && prev < qDone.length) qDone[prev] = true;
+                }
+                if (mi != null && titleView != null) titleView.setText(mi.mediaMetadata.title);
+            }
+
+            @Override
             public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_ENDED) ended = true;
+                if (state == Player.STATE_ENDED) {
+                    ended = true;
+                    int last = player.getCurrentMediaItemIndex();
+                    if (last >= 0 && last < qDone.length) qDone[last] = true;
+                }
             }
 
             @Override
@@ -317,12 +470,36 @@ public class NativePlayerActivity extends Activity {
                 Toast.makeText(NativePlayerActivity.this, "Cannot play this file (" + e.getErrorCodeName() + ")", Toast.LENGTH_LONG).show();
             }
         });
-        MediaItem item = new MediaItem.Builder()
-            .setUri(Uri.parse(uri))
-            .setMediaMetadata(new MediaMetadata.Builder().setTitle(title != null ? title : "").build())
-            .build();
-        player.setMediaItem(item);
-        if (startMs > 0) player.seekTo(startMs);
+        List<MediaItem> items = new ArrayList<>();
+        String[] qu = in.getStringArrayExtra("qUris");
+        String[] qt = in.getStringArrayExtra("qTitles");
+        long[] qs = in.getLongArrayExtra("qStarts");
+        int index = in.getIntExtra("qIndex", 0);
+        if (qu != null && qu.length > 0) {
+            for (int k = 0; k < qu.length; k++) {
+                items.add(new MediaItem.Builder()
+                    .setUri(Uri.parse(qu[k]))
+                    .setMediaMetadata(new MediaMetadata.Builder().setTitle(qt != null && k < qt.length ? qt[k] : "").build())
+                    .build());
+            }
+            if (index < 0 || index >= items.size()) index = 0;
+            if (qs != null && index < qs.length) startMs = qs[index];
+        } else {
+            items.add(new MediaItem.Builder()
+                .setUri(Uri.parse(uri))
+                .setMediaMetadata(new MediaMetadata.Builder().setTitle(title != null ? title : "").build())
+                .build());
+            index = 0;
+        }
+        qPos = new long[items.size()];
+        qDur = new long[items.size()];
+        qDone = new boolean[items.size()];
+        if (qs != null) {
+            for (int k = 0; k < qs.length && k < qPos.length; k++) qPos[k] = qs[k];
+        }
+        player.setMediaItems(items, index, startMs > 0 ? startMs : 0L);
+        titleView.setText(items.get(index).mediaMetadata.title);
+        ui.post(poll);
         player.prepare();
         player.play();
     }
@@ -341,7 +518,20 @@ public class NativePlayerActivity extends Activity {
     private void finishWithResult() {
         if (finishing) return;
         finishing = true;
+        ui.removeCallbacks(poll);
+        ui.removeCallbacks(sleepRun);
+        ui.removeCallbacks(sessionTick);
+        if (tvDev != null) HccDlna.stop(tvDev);
+        if (msession != null) {
+            msession.release();
+            msession = null;
+        }
+        recordPosition();
         Intent r = new Intent();
+        r.putExtra("qPos", qPos);
+        r.putExtra("qDur", qDur);
+        r.putExtra("qDone", qDone);
+        r.putExtra("qIndex", player != null ? player.getCurrentMediaItemIndex() : 0);
         if (player != null) {
             r.putExtra("positionMs", player.getCurrentPosition());
             r.putExtra("durationMs", player.getDuration());

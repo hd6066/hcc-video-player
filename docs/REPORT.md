@@ -239,3 +239,34 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Playlists are cards with a 2x2 thumbnail cover, item count, total time and a one-tap Play button.
 - Settings and every list `Row` with an icon now use the gradient icon chip; empty screens use a larger icon circle; the library shows shimmer skeleton cards while it loads.
 - Verified on web (Playlists, Settings screenshots), no console errors.
+
+### Patch 49 - One player: native Media3 for everything it can reach
+- New setting `playback.engine` (default `native`; options native / auto / web) under Settings > Decoder > "Video player engine". With `native`, every phone-scanned video and network link (not HLS/DASH) opens in the Media3 screen.
+- Native player gained: playlist (the whole list or group is sent, so next / previous and auto-next work), per-item resume position and watched state saved back for every item played, title follows the current item, Sleep timer chip (15/30/60 min). Audio/subtitle/speed menus come from the Media3 controller.
+- Not in the native player: notes, bookmarks, A-B repeat, custom subtitle styling, learning tools, external subtitle files. Picker-added files (inside web storage) still use the web player. HLS/DASH links, audio files and bookmark/note jumps use the web player.
+- Java parse-checked, tsc and build pass. NOT tested on a phone (needs CI + device).
+
+### Patch 50: Decoder screen made honest and native-aware
+- Engine row now checks the real native player (NativePlayerActivity) instead of the old HccMedia3 ping.
+- Manual HW/SW decoder is real: `decoder` extra -> HccRenderersFactory (custom MediaCodecSelector, other kind kept as fallback). The factory file is removed in the CI fallback build.
+- New plugin method `decoderSupport` (MediaCodecList): per-codec Yes/HW/SW table for AC-3, E-AC-3, DTS, TrueHD, HEVC, AV1, Dolby Vision on the actual phone.
+- Platform features: PiP, audio tracks, multi-window, external player are Yes on Android with the native player. Cast, DLNA/UPnP and Media Session stay No with reasons (not built).
+- Not verified on a phone; Java parse-checked only.
+
+### Patch 51: Cast, DLNA, Media Session
+- New `HccDlna.java` (framework only): SSDP discovery, UPnP AVTransport (SetAVTransportURI/Play/Pause/Stop/Seek), temporary LAN HTTP server with Range for local files. Native player chip "TV".
+- Chip "Cast": opens Android's own screen-cast settings (mirroring). Not Cast SDK.
+- Framework MediaSession in the native player: lock-screen / notification / Bluetooth controls.
+- Manifest (CI): ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE, usesCleartextTraffic (needed for http:// TVs and streams).
+- Still not built: Google Cast SDK sender. DLNA depends on the TV's codec support. None of this is tested on real hardware.
+
+### Patch 52: YouTube links
+- New screen `/youtube` (Home tile "YouTube", and the Network screen redirects YouTube links there): paste or "Paste & play"; parses watch, youtu.be, shorts, live, embed, playlist links and t= start time; recent links list.
+- Plays through YouTube's official embedded player (youtube-nocookie iframe). No stream extraction or download (against YouTube's terms), so no offline, background audio, HCC gestures/notes/subtitles. Videos with embedding disabled show YouTube's error; "Open in YouTube" is the fallback.
+- Android WebView iframe playback is not verified on a phone.
+
+### Patch 53: Photos section
+- New screen `/images` (Home tile "Photos"): own Dexie table `images` (DB version 3; videos/audio untouched). Native `scanImages` (MediaStore.Images, optional READ_MEDIA_IMAGES permission asked only when the Photos screen scans), photo thumbnails via `/_hcc_thumb_/i/{id}`, full photo via `/_hcc_media_/image/{id}`.
+- Filters (with counts): Favorites, Camera, Screenshots, Downloads, Today/Week/Month, Large 5 MB+, Full HD+, 12 MP+, Portrait/Landscape/Square, PNG/GIF/WebP; search; 4 sorts; Grid/List/Cards switch in the header; Photos/Albums tabs.
+- Selection (long-press or select-all): photos AND albums. Actions: Favorite, Info, Move (Pictures/DCIM/Download), Rename, Open with, Hide album, Trash (system dialog). Viewer: swipe/arrows, double-tap zoom, info, favorite, open with, trash.
+- Web preview has no gallery access, so the section shows an explanation there; web-tested with seeded rows only. Native photo scan/move/trash not verified on a phone.

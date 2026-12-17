@@ -8,7 +8,8 @@ import { patchSettings, useSettings, type GestureAction } from '../settings';
 import { nav, useRoute } from '../lib/router';
 import { PROFILE_INFO, applyProfile, saveCustomProfile } from '../profiles';
 import { WEB_UNAVAILABLE, audioSupport, codecMatrix, containerSupport, detectCaps, type CodecRow } from '../lib/caps';
-import { nativeEngineAvailable } from '../lib/native';
+import { nativePlayerAvailable } from '../lib/nativePlay';
+import { nativeShell } from '../lib/mediastore';
 import { toast } from '../lib/toast';
 import { APP_BUILD } from '../lib/update';
 import type { AspectMode } from '../types';
@@ -188,21 +189,28 @@ function SubtitleSettings() {
   );
 }
 
+const NATIVE_MIMES: [string, string][] = [['H.264', 'video/avc'], ['HEVC / H.265', 'video/hevc'], ['VP9', 'video/x-vnd.on2.vp9'], ['AV1', 'video/av01'], ['Dolby Vision', 'video/dolby-vision'], ['MPEG-4 part 2', 'video/mp4v-es'], ['AAC', 'audio/mp4a-latm'], ['AC-3 (Dolby Digital)', 'audio/ac3'], ['E-AC-3 (Dolby Digital+)', 'audio/eac3'], ['DTS', 'audio/vnd.dts'], ['TrueHD', 'audio/true-hd'], ['Opus', 'audio/opus'], ['FLAC', 'audio/flac']];
+
 function DecoderSettings() {
   const caps = detectCaps();
   const [rows, setRows] = useState<CodecRow[] | null>(null);
   const [native, setNative] = useState<boolean | null>(null);
+  const [ndec, setNdec] = useState<Record<string, { ok: boolean; hw: boolean }> | null>(null);
+  const onPhone = isNativePlatform();
   const p = useSettings().playback;
-  useEffect(() => { void codecMatrix().then(setRows); void nativeEngineAvailable().then(setNative); }, []);
+  useEffect(() => { void codecMatrix().then(setRows); void nativePlayerAvailable().then(setNative);
+    if (isNativePlatform()) void nativeShell.decoderSupport({ mimes: NATIVE_MIMES.map((x) => x[1]) }).then(setNdec).catch(() => setNdec(null)); }, []);
   const cell = (e: CodecRow['hd']) => (e === null ? <span className="text-muted">n/a</span> : !e.supported ? <span className="text-red-400">No</span> : <span className={e.smooth ? 'text-green-400' : 'text-amber-400'}>{e.smooth ? 'Yes' : 'Choppy'}{e.efficient ? ' · HW' : ''}</span>);
   return (
     <Screen title="Decoder">
       <Section title="Engine">
         <Row title="Web engine (HTML5 / hls.js / dash.js)" sub="Active in this build" right={<span className="text-green-400">Active</span>} />
-        <Row title="Native Android engine (Media3 / ExoPlayer)" sub={native ? 'Plugin detected' : 'Plugin not installed: see docs/ANDROID_NATIVE.md. Needed for MKV/AVI/TS reliability, HW/SW choice, ASS, DTS, headers on MP4.'} right={<span className={native ? 'text-green-400' : 'text-muted'}>{native ? 'Detected' : 'Not installed'}</span>} />
-        <Unavailable title="Manual HW / SW decoder" why={WEB_UNAVAILABLE.decoderSelect} />
+        <Row title="Native Android engine (Media3 / ExoPlayer)" sub={!onPhone ? 'Only exists in the Android app. In a browser the web engine is used.' : native ? 'Native player is built into this app' : 'This build was compiled without the native player (see the CI warning). Update to a build where the Android build step succeeded.'} right={<span className={native ? 'text-green-400' : 'text-muted'}>{native ? 'Yes · Active' : onPhone ? 'No' : 'Android only'}</span>} />
+        {onPhone && native ? <Row title="Manual HW / SW decoder" sub="Works in the native player: set below (Auto / Hardware / Software). The other kind stays as fallback so the file still plays." right={<span className="text-green-400">Yes</span>} /> : <Unavailable title="Manual HW / SW decoder" why={WEB_UNAVAILABLE.decoderSelect} />}
+        {isNativePlatform() && <SelectRow title="Video player engine" value={p.engine} options={[{ v: 'native', l: 'One player: native (all device files)' }, { v: 'auto', l: 'Auto (native only MKV/TS/FLV)' }, { v: 'web', l: 'HCC web player' }]} onChange={(v) => patchSettings({ playback: { engine: v } })} />}
+        {isNativePlatform() && <p className="px-4 pb-3 text-xs text-muted">Native = one Media3 player for every phone-scanned file and network link: all codecs the phone supports, playlist with next/previous/auto-next, resume per video, speed, Fit/Crop/Stretch, rotation, lock, PiP, sleep timer, swipe volume/brightness, audio and subtitle menus. It has no notes, bookmarks, A-B repeat, custom subtitle style or learning tools: choose the web player for those. Files added with the file picker live inside the app and always use the web player.</p>}
         {isNativePlatform() && <ToggleRow title="Native player for MKV, TS, FLV, MPG" sub="Opens these files in a separate Media3/ExoPlayer screen (audio and subtitle track menus, speed). It has its own controls, so no queue, gestures or custom subtitles there. Only for device-scanned files and network links. AVI and WMV are not supported by it either." checked={p.nativeFallback} onChange={(v) => patchSettings({ playback: { nativeFallback: v } })} />}
-        <SelectRow title="Decoder preference (stored for native engine)" value={p.decoder} options={[{ v: 'auto', l: 'Auto' }, { v: 'hw', l: 'Hardware' }, { v: 'sw', l: 'Software' }]} onChange={(v) => patchSettings({ playback: { decoder: v } })} />
+        <SelectRow title="Decoder preference (native player)" value={p.decoder} options={[{ v: 'auto', l: 'Auto' }, { v: 'hw', l: 'Hardware' }, { v: 'sw', l: 'Software' }]} onChange={(v) => patchSettings({ playback: { decoder: v } })} />
       </Section>
       <Section title="This device: video decode (MediaCapabilities)">
         {rows ? <div className="overflow-x-auto p-3"><table className="w-full text-left text-xs"><thead className="text-muted"><tr><th className="pb-2">Codec</th><th>1080p</th><th>4K</th><th>8K</th><th>HDR10</th></tr></thead>
@@ -211,9 +219,18 @@ function DecoderSettings() {
       </Section>
       <Section title="Containers (browser claim)">{containerSupport().map(([n, s]) => <Row key={n} title={n} right={<span className={s ? 'text-green-400' : 'text-amber-400'}>{s ? s : 'not claimed (may still play by sniffing)'}</span>} />)}</Section>
       <Section title="Audio codecs">{audioSupport().map(([n, s]) => <Row key={n} title={n} right={<span className={s ? 'text-green-400' : 'text-red-400'}>{s ? 'Yes' : 'No'}</span>} />)}</Section>
+      {onPhone && native && <Section title="Native player (Media3): decoders on this phone">
+        {ndec ? NATIVE_MIMES.map(([n, mime]) => { const r = ndec[mime]; return <Row key={mime} title={n} right={<span className={r?.ok ? 'text-green-400' : 'text-red-400'}>{r?.ok ? (r.hw ? 'Yes · HW' : 'Yes · SW') : 'No'}</span>} />; }) : <Row title="Probing…" />}
+        <p className="px-4 pb-3 text-xs text-muted">Read from the phone's own codec list. "No" means this phone has no decoder for it, so the native player cannot play that track either (the file may still play without its audio).</p>
+      </Section>}
       <Section title="Platform features">
-        {([['Picture-in-Picture', caps.pip], ['Cast (Remote Playback API)', caps.remotePlayback], ['Orientation lock', caps.orientationLock], ['Media Session', caps.mediaSession], ['Folder picker with persistent access', caps.directoryPicker], ['Audio track API', caps.audioTracks], ['Battery API', caps.battery]] as [string, boolean][]).map(([n, v]) => <Row key={n} title={n} right={<span className={v ? 'text-green-400' : 'text-muted'}>{v ? 'Yes' : 'No'}</span>} />)}
-        <Unavailable title="DLNA / UPnP" why={WEB_UNAVAILABLE.dlna} /><Unavailable title="Multi-window" why={WEB_UNAVAILABLE.multiWindow} /><Unavailable title="External player" why={WEB_UNAVAILABLE.externalPlayer} />
+        {([['Picture-in-Picture', caps.pip || (onPhone && !!native)], ['Orientation lock', caps.orientationLock], ['Folder picker with persistent access', caps.directoryPicker || onPhone], ['Audio track API', caps.audioTracks || (onPhone && !!native)], ['Battery API', caps.battery]] as [string, boolean][]).map(([n, v]) => <Row key={n} title={n} sub={onPhone && native && (n === 'Picture-in-Picture' || n === 'Audio track API') ? 'Via the native player (Android 8+ for PiP)' : undefined} right={<span className={v ? 'text-green-400' : 'text-muted'}>{v ? 'Yes' : 'No'}</span>} />)}
+        <Row title="Multi-window" sub={onPhone ? 'Native player and app are resizable (split screen)' : undefined} right={<span className={onPhone ? 'text-green-400' : 'text-muted'}>{onPhone ? 'Yes' : 'No'}</span>} />
+        <Row title="External player" sub={onPhone ? 'Library: Open in another app; and this app can open files from other apps' : undefined} right={<span className={onPhone ? 'text-green-400' : 'text-muted'}>{onPhone ? 'Yes' : 'No'}</span>} />
+        <Row title="Screen cast (Cast / Miracast)" sub={onPhone && native ? 'Native player: Cast button opens the phone\'s own screen-cast picker (mirrors the screen to a Chromecast or smart TV)' : 'Android app with native player only'} right={<span className={onPhone && native ? 'text-green-400' : 'text-muted'}>{onPhone && native ? 'Yes' : 'No'}</span>} />
+        <Row title="DLNA / UPnP" sub={onPhone && native ? 'Native player: TV button finds DLNA TVs on the same Wi-Fi and sends the video. Many TVs cannot play MKV/HEVC this way' : 'Android app with native player only'} right={<span className={onPhone && native ? 'text-green-400' : 'text-muted'}>{onPhone && native ? 'Yes' : 'No'}</span>} />
+        <Row title="Media Session (lock-screen controls)" sub={onPhone && native ? 'Native player: play/pause, next/previous and seek from lock screen, notification shade and Bluetooth headset' : 'Android app with native player only'} right={<span className={onPhone && native ? 'text-green-400' : 'text-muted'}>{onPhone && native ? 'Yes' : 'No'}</span>} />
+        <Unavailable title="Chromecast app-to-TV casting (Cast SDK)" why="Sending a video link straight to a Chromecast needs Google's Cast SDK and a registered receiver. Not built. Use Cast (screen mirroring) or DLNA instead." />
       </Section>
     </Screen>
   );

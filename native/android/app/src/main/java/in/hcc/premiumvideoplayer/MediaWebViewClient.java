@@ -49,11 +49,30 @@ public class MediaWebViewClient extends BridgeWebViewClient {
     /** /_hcc_thumb_/{videoId}: a small JPEG scene of the video. Served straight to <img>, so no bridge, no database, no JS work. */
     private WebResourceResponse thumb(String rest) {
         try {
+            boolean img = rest.startsWith("i/");
+            if (img) rest = rest.substring(2);
             if (!rest.matches("[0-9]{1,18}")) return null;
             long id = Long.parseLong(rest);
-            Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+            Uri uri = ContentUris.withAppendedId(img ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
             android.content.Context ctx = bridge.getContext();
             android.graphics.Bitmap bmp = null;
+            if (img) {
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        bmp = ctx.getContentResolver().loadThumbnail(uri, new android.util.Size(480, 480), null);
+                    }
+                } catch (Exception ignored) {
+                    bmp = null;
+                }
+                if (bmp == null) bmp = decodeSmall(ctx, uri, 480);
+                if (bmp == null) return null;
+                java.io.ByteArrayOutputStream ib = new java.io.ByteArrayOutputStream();
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, ib);
+                Map<String, String> ih = new HashMap<String, String>();
+                ih.put("Cache-Control", "max-age=604800");
+                ih.put("Access-Control-Allow-Origin", "*");
+                return new WebResourceResponse("image/jpeg", null, 200, "OK", ih, new java.io.ByteArrayInputStream(ib.toByteArray()));
+            }
             try {
                 if (android.os.Build.VERSION.SDK_INT >= 29) {
                     bmp = ctx.getContentResolver().loadThumbnail(uri, new android.util.Size(720, 720), null);
@@ -76,6 +95,26 @@ public class MediaWebViewClient extends BridgeWebViewClient {
         }
     }
 
+    private static android.graphics.Bitmap decodeSmall(android.content.Context ctx, Uri uri, int max) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream a = ctx.getContentResolver().openInputStream(uri);
+            android.graphics.BitmapFactory.decodeStream(a, null, o);
+            if (a != null) a.close();
+            int s = 1;
+            while (o.outWidth / (s * 2) >= max && o.outHeight / (s * 2) >= max) s *= 2;
+            o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = s;
+            InputStream b = ctx.getContentResolver().openInputStream(uri);
+            android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(b, null, o);
+            if (b != null) b.close();
+            return bm;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private WebResourceResponse serve(WebResourceRequest request, String rest) {
         try {
             String[] p = rest.split("/");
@@ -83,6 +122,7 @@ public class MediaWebViewClient extends BridgeWebViewClient {
             Uri base;
             if (p[0].equals("video")) base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
             else if (p[0].equals("audio")) base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+            else if (p[0].equals("image")) base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
             else return null;
             Uri uri = ContentUris.withAppendedId(base, Long.parseLong(p[1]));
             ContentResolver cr = bridge.getContext().getContentResolver();
@@ -90,7 +130,7 @@ public class MediaWebViewClient extends BridgeWebViewClient {
             if (pfd == null) return null;
             long total = pfd.getStatSize();
             String mime = cr.getType(uri);
-            if (mime == null) mime = p[0].equals("video") ? "video/mp4" : "audio/mpeg";
+            if (mime == null) mime = p[0].equals("video") ? "video/mp4" : p[0].equals("image") ? "image/jpeg" : "audio/mpeg";
 
             long start = 0;
             long end = total - 1;

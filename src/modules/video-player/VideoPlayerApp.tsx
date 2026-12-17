@@ -1,4 +1,6 @@
 import { GlobalSearch } from './screens/GlobalSearch';
+import { YouTube } from './screens/YouTube';
+import { Images } from './screens/Images';
 import { CollectionsRoute } from './screens/Collections';
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Home as HomeIcon, Film, Music2, ListVideo, Settings as Cog } from 'lucide-react';
@@ -74,6 +76,8 @@ function Routes() {
     case 'folders': return <Folders />;
     case 'collections': return <CollectionsRoute />;
     case 'search': return <GlobalSearch />;
+    case 'youtube': return <YouTube />;
+    case 'images': return <Images />;
     case 'playlists': return <Playlists />;
     case 'playlist': return <PlaylistDetail />;
     case 'queue': return <QueueScreen />;

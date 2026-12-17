@@ -8,6 +8,8 @@ import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, moveToPrivate, pickFiles, removeMedia, resolveBlob } from '../lib/files';
 import { encryptText } from '../lib/crypto';
+import { isYouTubeUrl } from '../lib/youtube';
+import { q } from '../lib/router';
 import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
 import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
@@ -71,6 +73,7 @@ export function Network() {
     return h;
   };
   const play = async () => {
+    if (isYouTubeUrl(url)) return nav(`/youtube?u=${q(url.trim())}`);
     if (!/^https?:\/\//i.test(url.trim())) return toast('Enter a valid http(s) URL');
     const h = headers();
     const authEnc = Object.keys(h).length ? await encryptText(JSON.stringify(h)) : undefined;

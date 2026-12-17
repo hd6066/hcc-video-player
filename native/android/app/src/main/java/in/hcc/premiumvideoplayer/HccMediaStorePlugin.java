@@ -54,6 +54,7 @@ import androidx.core.content.FileProvider;
     permissions = {
         @Permission(alias = "video", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
         @Permission(alias = "audio", strings = { Manifest.permission.READ_MEDIA_AUDIO }),
+        @Permission(alias = "images", strings = { Manifest.permission.READ_MEDIA_IMAGES }),
         @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
     }
 )
@@ -61,6 +62,76 @@ public class HccMediaStorePlugin extends Plugin {
 
     private String[] aliases() {
         return Build.VERSION.SDK_INT >= 33 ? new String[] { "video", "audio" } : new String[] { "storage" };
+    }
+
+    static Uri baseFor(String kind) {
+        if ("audio".equals(kind)) return MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        if ("image".equals(kind)) return MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        return MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+    }
+
+    private boolean imagesGranted() {
+        if (Build.VERSION.SDK_INT >= 33) return getPermissionState("images") == PermissionState.GRANTED;
+        return getPermissionState("storage") == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void imageState(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("granted", imagesGranted());
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void requestImages(PluginCall call) {
+        if (imagesGranted()) {
+            imageState(call);
+            return;
+        }
+        requestPermissionForAlias(Build.VERSION.SDK_INT >= 33 ? "images" : "storage", call, "imagesCallback");
+    }
+
+    @PermissionCallback
+    private void imagesCallback(PluginCall call) {
+        imageState(call);
+    }
+
+    @SuppressWarnings("deprecation")
+    @PluginMethod
+    public void scanImages(PluginCall call) {
+        if (!imagesGranted()) {
+            call.reject("Photo permission not granted");
+            return;
+        }
+        try {
+            JSArray out = new JSArray();
+            String rel = Build.VERSION.SDK_INT >= 29 ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA;
+            String[] proj = {
+                MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT,
+                MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.MIME_TYPE, rel
+            };
+            try (Cursor c = getContext().getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null, null)) {
+                while (c != null && c.moveToNext()) {
+                    JSObject o = new JSObject();
+                    o.put("id", c.getLong(0));
+                    o.put("name", c.getString(1));
+                    o.put("size", c.getLong(2));
+                    o.put("width", c.getInt(3));
+                    o.put("height", c.getInt(4));
+                    o.put("modified", c.getLong(5) * 1000L);
+                    o.put("added", c.getLong(6) * 1000L);
+                    o.put("mime", c.isNull(7) ? "image/jpeg" : c.getString(7));
+                    o.put("folder", folderOf(c, 8, 8));
+                    out.put(o);
+                }
+            }
+            JSObject r = new JSObject();
+            r.put("items", out);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Photo scan failed: " + e.getMessage());
+        }
     }
 
     private boolean granted() {
@@ -345,17 +416,47 @@ public class HccMediaStorePlugin extends Plugin {
         });
     }
 
+    /** Which decoders this phone has, per MIME type (for the Decoder screen). */
+    @PluginMethod
+    public void decoderSupport(PluginCall call) {
+        try {
+            JSArray mimes = call.getArray("mimes");
+            JSObject out = new JSObject();
+            android.media.MediaCodecInfo[] infos = new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            for (int k = 0; mimes != null && k < mimes.length(); k++) {
+                String m = mimes.getString(k);
+                boolean any = false;
+                boolean hw = false;
+                for (android.media.MediaCodecInfo ci : infos) {
+                    if (ci.isEncoder()) continue;
+                    for (String t : ci.getSupportedTypes()) {
+                        if (t.equalsIgnoreCase(m)) {
+                            any = true;
+                            if (Build.VERSION.SDK_INT >= 29 ? ci.isHardwareAccelerated() : !ci.getName().startsWith("OMX.google") && !ci.getName().startsWith("c2.android")) hw = true;
+                        }
+                    }
+                }
+                JSObject r = new JSObject();
+                r.put("ok", any);
+                r.put("hw", hw);
+                out.put(m, r);
+            }
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Could not query decoders: " + e.getMessage());
+        }
+    }
+
     /** Open a device file in another player app (chooser). */
     @PluginMethod
     public void openExternal(PluginCall call) {
         try {
             Long id = call.getLong("id");
-            boolean audio = "audio".equals(call.getString("kind", "video"));
+            String k = call.getString("kind", "video");
             if (id == null) { call.reject("id required"); return; }
-            Uri base = audio ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-            Uri u = ContentUris.withAppendedId(base, id);
+            Uri u = ContentUris.withAppendedId(baseFor(k), id);
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(u, audio ? "audio/*" : "video/*");
+            i.setDataAndType(u, "audio".equals(k) ? "audio/*" : "image".equals(k) ? "image/*" : "video/*");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent ch = Intent.createChooser(i, "Open with");
             ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -404,6 +505,24 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("startMs", st == null ? 0L : st.longValue());
             JSObject h = call.getObject("headers");
             i.putExtra("headers", h == null ? "" : h.toString());
+            i.putExtra("decoder", call.getString("decoder", "auto"));
+            JSArray qa = call.getArray("queue");
+            if (qa != null && qa.length() > 0) {
+                int n = qa.length();
+                String[] us = new String[n];
+                String[] ts = new String[n];
+                long[] ss = new long[n];
+                for (int k = 0; k < n; k++) {
+                    JSONObject q = qa.getJSONObject(k);
+                    us[k] = q.getString("uri");
+                    ts[k] = q.optString("title", "");
+                    ss[k] = q.optLong("startMs", 0L);
+                }
+                i.putExtra("qUris", us);
+                i.putExtra("qTitles", ts);
+                i.putExtra("qStarts", ss);
+                i.putExtra("qIndex", call.getInt("index", 0).intValue());
+            }
             startActivityForResult(call, i, "nativeResult");
         } catch (ClassNotFoundException e) {
             call.reject("The native player is not included in this build.");
@@ -422,6 +541,21 @@ public class HccMediaStorePlugin extends Plugin {
             o.put("durationMs", d.getLongExtra("durationMs", 0L));
             o.put("ended", d.getBooleanExtra("ended", false));
             o.put("error", d.getStringExtra("error") == null ? "" : d.getStringExtra("error"));
+            long[] qp = d.getLongArrayExtra("qPos");
+            long[] qd = d.getLongArrayExtra("qDur");
+            boolean[] qn = d.getBooleanArrayExtra("qDone");
+            if (qp != null && qd != null && qn != null) {
+                JSArray arr = new JSArray();
+                for (int k = 0; k < qp.length; k++) {
+                    JSObject e = new JSObject();
+                    e.put("positionMs", qp[k]);
+                    e.put("durationMs", k < qd.length ? qd[k] : 0L);
+                    e.put("done", k < qn.length && qn[k]);
+                    arr.put(e);
+                }
+                o.put("items", arr);
+                o.put("index", d.getIntExtra("qIndex", 0));
+            }
         }
         call.resolve(o);
     }
@@ -450,7 +584,7 @@ public class HccMediaStorePlugin extends Plugin {
             List<Uri> uris = new ArrayList<Uri>();
             for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject o = arr.getJSONObject(i);
-                Uri base = "audio".equals(o.optString("kind")) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                Uri base = baseFor(o.optString("kind"));
                 uris.add(ContentUris.withAppendedId(base, o.getLong("id")));
             }
             if (uris.isEmpty()) {
@@ -514,7 +648,7 @@ public class HccMediaStorePlugin extends Plugin {
                 call.reject("Invalid file name.");
                 return;
             }
-            Uri base = "audio".equals(call.getString("kind", "video")) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            Uri base = baseFor(call.getString("kind", "video"));
             renameUri = ContentUris.withAppendedId(base, id);
             renameTo = name;
             if (Build.VERSION.SDK_INT >= 30) {
@@ -591,19 +725,21 @@ public class HccMediaStorePlugin extends Plugin {
                 return;
             }
             boolean audio = false;
+            boolean image = false;
             List<Uri> uris = new ArrayList<Uri>();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject it = arr.getJSONObject(i);
                 boolean a = "audio".equals(it.optString("kind", "video"));
                 audio = a;
-                Uri base = a ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                image = "image".equals(it.optString("kind", "video"));
+                Uri base = baseFor(it.optString("kind", "video"));
                 uris.add(ContentUris.withAppendedId(base, it.getLong("id")));
             }
-            String[] roots = audio ? new String[]{"Music/", "Download/", "Podcasts/", "Audiobooks/"} : new String[]{"Movies/", "DCIM/", "Download/"};
+            String[] roots = image ? new String[]{"Pictures/", "DCIM/", "Download/"} : audio ? new String[]{"Music/", "Download/", "Podcasts/", "Audiobooks/"} : new String[]{"Movies/", "DCIM/", "Download/"};
             boolean ok = false;
             for (String r : roots) if (to.startsWith(r)) ok = true;
             if (!ok) {
-                call.reject("Android only allows " + (audio ? "Music, Download, Podcasts or Audiobooks" : "Movies, DCIM or Download") + " for these files.");
+                call.reject("Android only allows " + (image ? "Pictures, DCIM or Download" : audio ? "Music, Download, Podcasts or Audiobooks" : "Movies, DCIM or Download") + " for these files.");
                 return;
             }
             moveUris = uris;

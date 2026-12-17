@@ -38,8 +38,9 @@ jobs:
             rm -rf android/app/src/main/res/mipmap-* android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml android/app/src/main/res/drawable/ic_launcher_background.xml
           else echo "::warning::HCC logo files missing in native/; keeping Capacitor's default icon"; fi
           cp -r native/android/. android/
-          sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n    <application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#</application>#    <provider android:name="in.hcc.premiumvideoplayer.HccUpdateProvider" android:authorities="${applicationId}.hccupdate" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/hcc_update_paths" /></provider>\n    </application>#' android/app/src/main/AndroidManifest.xml
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation "androidx.biometric:biometric:1.1.0"/' android/app/build.gradle
@@ -85,7 +86,7 @@ jobs:
           else
             echo "::warning::Build with the native Media3 player FAILED. First errors follow; retrying without it."
             grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
-            rm -f app/src/main/java/in/hcc/premiumvideoplayer/NativePlayerActivity.java
+            rm -f app/src/main/java/in/hcc/premiumvideoplayer/NativePlayerActivity.java app/src/main/java/in/hcc/premiumvideoplayer/HccRenderersFactory.java
             sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
             sed -i '/androidx.media3/d' app/build.gradle
             build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }
