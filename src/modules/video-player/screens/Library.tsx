@@ -1,5 +1,5 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, ExternalLink, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
 import { db } from '../db';
@@ -156,7 +156,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       {raw === undefined ? <div className="flex flex-col gap-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton aspect-video w-full rounded-3xl" />)}</div> : items.length === 0 ? (
         <Empty text={mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
-        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} view={lib.view} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
+        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} view={lib.view} selecting={selecting} selected={sel} onToggleGroup={(ks) => setSel((s0) => { const n = new Set(s0); const all = ks.every((k) => n.has(k)); ks.forEach((k) => (all ? n.delete(k) : n.add(k))); return n; })} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
         {openGroup && <GroupBar g={openGroup} />}
         {split && !openGroup && split.groups.length > 0 && split.singles.length > 0 && <div className="mb-2 mt-4 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Other files</div>}
         <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
@@ -332,32 +332,50 @@ export function MoveSheet({ open, onClose, keys }: { open: boolean; onClose: () 
   );
 }
 
-function GroupList({ groups, onOpen, view }: { groups: Group[]; onOpen: (key: string) => void; view: 'grid' | 'list' | 'cards' }) {
+function GroupList({ groups, onOpen, view, selecting, selected, onToggleGroup }: { groups: Group[]; onOpen: (key: string) => void; view: 'grid' | 'list' | 'cards'; selecting: boolean; selected: Set<string>; onToggleGroup: (keys: string[]) => void }) {
   const info = (g: Group) => {
     const dur = g.items.reduce((t, m) => t + (m.duration || 0), 0);
     return `${g.items.length} ${g.items.every((m) => m.kind === 'audio') ? 'tracks' : g.items.length === 1 ? 'item' : 'items'}${dur ? ` · ${fmtTime(dur)}` : ''}`;
   };
+  const timer = useRef<number>();
+  const fired = useRef(false);
+  const state = (g: Group) => { const n = g.items.filter((m) => selected.has(m.key)).length; return n === 0 ? 0 : n === g.items.length ? 2 : 1; };
+  const gesture = (g: Group) => {
+    const keys = g.items.map((m) => m.key);
+    return {
+      onPointerDown: () => { fired.current = false; timer.current = window.setTimeout(() => { fired.current = true; onToggleGroup(keys); }, 450); },
+      onPointerUp: () => clearTimeout(timer.current), onPointerLeave: () => clearTimeout(timer.current), onPointerCancel: () => clearTimeout(timer.current),
+      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+      onClick: () => { if (fired.current) { fired.current = false; return; } if (selecting) onToggleGroup(keys); else onOpen(g.key); },
+    };
+  };
+  const tick = (g: Group, cls: string) => {
+    const st = state(g);
+    return <button type="button" aria-label={st === 2 ? `Deselect ${g.title}` : `Select ${g.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onToggleGroup(g.items.map((m) => m.key)); }}
+      className={`${cls} flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold backdrop-blur ${st ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/50 text-transparent'}`}>{st === 2 ? '✓' : st === 1 ? '–' : '✓'}</button>;
+  };
   if (view === 'list') return (
     <div className="flex flex-col gap-2">
       {groups.map((g) => (
-        <button key={g.key} onClick={() => onOpen(g.key)} className="flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2">
+        <div role="button" tabIndex={0} key={g.key} {...gesture(g)} className={`relative flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2 ${state(g) ? 'ring-2 ring-primary' : ''}`}>
           <Thumb m={g.items[0]} bare className="h-16 w-28 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold">{g.title}</div>
             {g.sub && <div className="truncate text-[11px] text-muted">{g.sub}</div>}
             <div className="mt-0.5 text-xs text-muted">{info(g)}</div>
           </div>
-          <FolderIcon size={16} className="text-muted" />
-        </button>))}
+          {tick(g, 'shrink-0')}
+        </div>))}
     </div>);
   const big = view === 'cards';
   return (
     <div className={big ? 'flex flex-col gap-4' : 'grid grid-cols-2 gap-3'}>
       {groups.map((g) => (
-        <button key={g.key} onClick={() => onOpen(g.key)} className="relative overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985]">
+        <div role="button" tabIndex={0} key={g.key} {...gesture(g)} className={`relative overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985] ${state(g) ? 'ring-2 ring-primary' : ''}`}>
           <div className="relative">
             <Thumb m={g.items[0]} bare className={`w-full ${big ? 'aspect-video' : 'aspect-[4/3]'}`} />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-black/25" />
+            {tick(g, 'absolute left-2.5 top-2.5')}
             <span className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold backdrop-blur"><FolderIcon size={11} />{g.items.length}</span>
             <div className="absolute inset-x-3 bottom-2.5">
               <div className={`line-clamp-2 font-semibold leading-snug drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{g.title}</div>
@@ -365,7 +383,7 @@ function GroupList({ groups, onOpen, view }: { groups: Group[]; onOpen: (key: st
             </div>
           </div>
           {big && g.sub && <div className="truncate px-3.5 py-2 text-[11px] text-muted">{g.sub}</div>}
-        </button>))}
+        </div>))}
     </div>);
 }
 

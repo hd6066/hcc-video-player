@@ -270,3 +270,7 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Filters (with counts): Favorites, Camera, Screenshots, Downloads, Today/Week/Month, Large 5 MB+, Full HD+, 12 MP+, Portrait/Landscape/Square, PNG/GIF/WebP; search; 4 sorts; Grid/List/Cards switch in the header; Photos/Albums tabs.
 - Selection (long-press or select-all): photos AND albums. Actions: Favorite, Info, Move (Pictures/DCIM/Download), Rename, Open with, Hide album, Trash (system dialog). Viewer: swipe/arrows, double-tap zoom, info, favorite, open with, trash.
 - Web preview has no gallery access, so the section shows an explanation there; web-tested with seeded rows only. Native photo scan/move/trash not verified on a phone.
+
+### Patch 54: Photo grouping and selection, video group selection
+- Photos: "Group by" (Folder, Date, Resolution, File size, Format, Orientation, Favorites) like the video library; group cards have a visible select tick and long-press; header Select button toggles tap-to-select; selection bar has Select all, Favorite, Info, Move, Rename, Open with, Hide album, Trash. Albums tab replaced by Group > Folder.
+- Video library: groups (Group by Folder / Name / etc.) can now be selected (tick on each card, or long-press); whole group's files are selected, then Info, Move, Add to Collection, Playlist, Delete work as for single files. Folders screen: pointer-cancel fix.

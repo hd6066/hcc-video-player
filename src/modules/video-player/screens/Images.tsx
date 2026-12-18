@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink } from 'lucide-react';
+import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
 import { useBackGuard, useKept } from '../lib/router';
@@ -12,6 +12,30 @@ import type { ImageItem } from '../types';
 
 type Sort = 'date' | 'name' | 'size' | 'res';
 const SORTS: [Sort, string][] = [['date', 'Newest first'], ['name', 'Name A-Z'], ['size', 'Biggest first'], ['res', 'Highest resolution']];
+type GroupBy = 'none' | 'folder' | 'date' | 'res' | 'size' | 'format' | 'orient' | 'fav';
+const GROUPS: [GroupBy, string, string][] = [['none', 'No grouping', 'Plain list'], ['folder', 'Folder / Album', 'Same folders as on your phone'], ['date', 'Date', 'Today, last 7 days, last 30 days, this year, older'], ['res', 'Resolution', '12 MP+, 8 MP+, Full HD, HD, small'], ['size', 'File size', 'Small to very large'], ['format', 'Format', 'JPG, PNG, GIF, WebP and so on'], ['orient', 'Orientation', 'Portrait, landscape, square'], ['fav', 'Favorites', 'Favorites and the rest']];
+interface PGroup { key: string; title: string; items: ImageItem[] }
+function makeGroups(list: ImageItem[], by: GroupBy): PGroup[] {
+  const now = Date.now(), day = 86400_000, yr = new Date().getFullYear();
+  const order: string[] = [];
+  const m = new Map<string, PGroup>();
+  const bucket = (i: ImageItem): [string, string] => {
+    const ts = i.lastModified || i.addedAt, r = (i.width * i.height) / 1e6;
+    switch (by) {
+      case 'folder': return [i.folder, i.folder.split('/').filter(Boolean).pop() || i.folder];
+      case 'date': return now - ts < day ? ['0', 'Today'] : now - ts < 7 * day ? ['1', 'Last 7 days'] : now - ts < 30 * day ? ['2', 'Last 30 days'] : new Date(ts).getFullYear() === yr ? ['3', 'This year'] : ['4', 'Older'];
+      case 'res': return r >= 12 ? ['0', '12 MP and up'] : r >= 8 ? ['1', '8 to 12 MP'] : r >= 2 ? ['2', 'Full HD (2 to 8 MP)'] : r >= 0.9 ? ['3', 'HD'] : ['4', 'Small'];
+      case 'size': return i.size >= 10e6 ? ['0', 'Very large (10 MB+)'] : i.size >= 5e6 ? ['1', 'Large (5 to 10 MB)'] : i.size >= 1e6 ? ['2', 'Medium (1 to 5 MB)'] : ['3', 'Small (under 1 MB)'];
+      case 'format': return [i.ext || 'other', (i.ext || 'other').toUpperCase()];
+      case 'orient': return i.height > i.width * 1.05 ? ['0', 'Portrait'] : i.width > i.height * 1.05 ? ['1', 'Landscape'] : ['2', 'Square'];
+      case 'fav': return i.favorite ? ['0', 'Favorites'] : ['1', 'Other photos'];
+      default: return ['', ''];
+    }
+  };
+  for (const i of list) { const [k, t] = bucket(i); let g = m.get(k); if (!g) { g = { key: k, title: t, items: [] }; m.set(k, g); order.push(k); } g.items.push(i); }
+  const fixed = by === 'date' || by === 'res' || by === 'size' || by === 'orient' || by === 'fav';
+  return [...m.values()].sort((a, b) => (fixed ? a.key.localeCompare(b.key) : b.items.length - a.items.length));
+}
 const when = (t: number) => (t ? new Date(t).toLocaleString() : '-');
 const mp = (i: ImageItem) => (i.width * i.height) / 1e6;
 
@@ -19,21 +43,22 @@ const mp = (i: ImageItem) => (i.width * i.height) / 1e6;
 export function Images() {
   const all = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
   const [view, setView] = useKept<'grid' | 'list' | 'cards'>('img.view', 'grid');
-  const [mode, setMode] = useKept<'photos' | 'albums'>('img.mode', 'photos');
+  const [group, setGroup] = useKept<GroupBy>('img.group', 'none');
   const [filter, setFilter] = useKept<ImgFilter>('img.filter', 'all');
   const [sort, setSort] = useKept<Sort>('img.sort', 'date');
   const [text, setText] = useKept('img.q', '');
-  const [album, setAlbum] = useKept('img.album', '');
+  const [openG, setOpenG] = useKept('img.og', '');
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [selAlbums, setSelAlbums] = useState<Set<string>>(new Set());
-  const [sheet, setSheet] = useState<'sort' | 'move' | 'info' | 'rename' | null>(null);
+  const [selGroups, setSelAlbums] = useState<Set<string>>(new Set());
+  const [sheet, setSheet] = useState<'sort' | 'group' | 'move' | 'info' | 'rename' | null>(null);
   const [viewer, setViewer] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [hidden, setHidden] = useState<string[]>(hiddenAlbums);
   const native = Capacitor.isNativePlatform();
-  const selecting = sel.size > 0 || selAlbums.size > 0;
-  const clear = () => { setSel(new Set()); setSelAlbums(new Set()); };
+  const selecting = pick || sel.size > 0 || selGroups.size > 0;
+  const clear = () => { setSel(new Set()); setSelAlbums(new Set()); setPick(false); };
   useBackGuard(selecting && viewer === null && !sheet, clear);
 
   const refresh = async (interactive: boolean) => {
@@ -46,28 +71,27 @@ export function Images() {
   useEffect(() => { if (native) void refresh(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visible = useMemo(() => all.filter((i) => showHidden || !hidden.includes(i.folder)), [all, hidden, showHidden]);
-  const list = useMemo(() => {
+  const base = useMemo(() => {
     const t = text.toLowerCase().split(/\s+/).filter(Boolean);
     const now = Date.now();
-    const r = visible.filter((i) => (!album || i.folder === album) && matchFilter(i, filter, now) && t.every((w) => i.name.toLowerCase().includes(w) || i.folder.toLowerCase().includes(w)));
+    const r = visible.filter((i) => matchFilter(i, filter, now) && t.every((w) => i.name.toLowerCase().includes(w) || i.folder.toLowerCase().includes(w)));
     const by: Record<Sort, (a: ImageItem, b: ImageItem) => number> = {
       date: (a, b) => (b.lastModified || b.addedAt) - (a.lastModified || a.addedAt), name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
       size: (a, b) => b.size - a.size, res: (a, b) => mp(b) - mp(a),
     };
     return r.sort(by[sort]);
-  }, [visible, filter, sort, text, album]);
+  }, [visible, filter, sort, text]);
   const counts = useMemo(() => { const now = Date.now(); const c = new Map<ImgFilter, number>(); IMG_FILTERS.forEach(([f]) => c.set(f, visible.filter((i) => matchFilter(i, f, now)).length)); return c; }, [visible]);
-  const albums = useMemo(() => {
-    const m = new Map<string, ImageItem[]>();
-    all.forEach((i) => { if (!showHidden && hidden.includes(i.folder)) return; const a = m.get(i.folder) ?? []; a.push(i); m.set(i.folder, a); });
-    return [...m.entries()].map(([name, items]) => ({ name, items: items.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0)), size: items.reduce((s, x) => s + x.size, 0) })).sort((a, b) => b.items.length - a.items.length);
-  }, [all, hidden, showHidden]);
+  const groups = useMemo(() => (group === 'none' ? [] : makeGroups(base, group)), [base, group]);
+  const og = openG ? groups.find((g) => g.key === openG) : undefined;
+  const list = og ? og.items : base;
+  const showGroups = group !== 'none' && !og;
 
   const selKeys = useMemo(() => {
     const k = new Set(sel);
-    if (selAlbums.size) all.forEach((i) => { if (selAlbums.has(i.folder)) k.add(i.key); });
+    if (selGroups.size) groups.forEach((g) => { if (selGroups.has(g.key)) g.items.forEach((i) => k.add(i.key)); });
     return [...k];
-  }, [sel, selAlbums, all]);
+  }, [sel, selGroups, groups]);
   const selItems = useMemo(() => { const m = new Map(all.map((i) => [i.key, i])); return selKeys.map((k) => m.get(k)).filter(Boolean) as ImageItem[]; }, [selKeys, all]);
 
   const press = useRef<{ t: ReturnType<typeof setTimeout> | null; fired: boolean }>({ t: null, fired: false });
@@ -91,7 +115,7 @@ export function Images() {
     await db.images.where('key').anyOf(selKeys).modify({ favorite: on ? 1 : 0 });
     toast(on ? 'Added to favorites' : 'Removed from favorites'); clear();
   };
-  const doHide = () => { const n = [...new Set([...hidden, ...selAlbums])]; setHiddenAlbums(n); setHidden(n); setAlbum(''); clear(); toast('Album hidden (Show hidden albums brings it back)'); };
+  const doHide = () => { const n = [...new Set([...hidden, ...selGroups])]; setHiddenAlbums(n); setHidden(n); setOpenG(''); clear(); toast('Album hidden (Show hidden albums brings it back)'); };
 
   const viewIcon = (v: typeof view, I: typeof Grid3X3, label: string) => <button aria-label={label} onClick={() => setView(v)} className={`rounded-lg p-1.5 ${view === v ? 'bg-primary text-white' : 'text-muted'}`}><I size={18} /></button>;
   const cell = (i: ImageItem, idx: number) => {
@@ -114,47 +138,46 @@ export function Images() {
 
   const body = () => {
     if (!all.length) return <Empty icon={<ImageIcon />} text={native ? (busy ? 'Reading your gallery…' : 'No photos yet. Allow photo access and scan.') : 'Photos are read from the phone gallery, so this section works in the Android app. A browser cannot scan the gallery.'} action={native ? <button className="btn btn-primary" onClick={() => refresh(true)}>Scan photos</button> : undefined} />;
-    if (mode === 'albums' && !album) return (
-      <div className="grid grid-cols-2 gap-3">{albums.map((a) => {
-        const on = selAlbums.has(a.name); const b = bind(() => toggleAlbum(a.name), () => { setAlbum(a.name); setMode('photos'); });
+    if (showGroups) return (
+      <div className="grid grid-cols-2 gap-3">{groups.map((a) => {
+        const on = selGroups.has(a.key); const b = bind(() => toggleAlbum(a.key), () => setOpenG(a.key));
         return (
-          <div key={a.name} {...b} className={`relative overflow-hidden rounded-2xl bg-surface2 ${on ? 'ring-2 ring-primary' : ''}`}>
+          <div key={a.key} {...b} className={`relative overflow-hidden rounded-2xl bg-surface2 ${on ? 'ring-2 ring-primary' : ''}`}>
             <div className="grid aspect-square grid-cols-2 grid-rows-2 gap-0.5">{[0, 1, 2, 3].map((n) => a.items[n] ? <img key={n} src={a.items[n].thumb} loading="lazy" alt="" className="h-full w-full object-cover" /> : <div key={n} className="bg-black/20" />)}</div>
-            <div className="p-2"><div className="truncate text-sm font-medium">{a.name.split('/').pop() || a.name}</div><div className="text-xs text-muted">{a.items.length} photos · {fmtSize(a.size)}</div></div>
-            {selecting && <span className={`absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border text-[11px] ${on ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/40'}`}>{on ? '✓' : ''}</span>}
+            <div className="p-2"><div className="truncate text-sm font-medium">{a.title}</div><div className="text-xs text-muted">{a.items.length} photos · {fmtSize(a.items.reduce((t, x) => t + x.size, 0))}</div></div>
+            <button type="button" aria-label={on ? `Deselect ${a.title}` : `Select ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleAlbum(a.key); }} className={`absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold ${on ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/50 text-transparent'}`}>✓</button>
           </div>);
       })}</div>);
-    if (!list.length) return <Empty icon={<SearchIcon />} text="No photos match this filter." action={<button className="btn btn-ghost" onClick={() => { setFilter('all'); setText(''); setAlbum(''); }}>Clear filters</button>} />;
+    if (!list.length) return <Empty icon={<SearchIcon />} text="No photos match this filter." action={<button className="btn btn-ghost" onClick={() => { setFilter('all'); setText(''); setOpenG(''); }}>Clear filters</button>} />;
     return <div className={view === 'list' ? 'space-y-1' : view === 'cards' ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-3 gap-1'}>{list.map(cell)}</div>;
   };
 
   return (
-    <Screen title={album ? album.split('/').pop() || album : 'Photos'} actions={<div className="flex items-center gap-0.5">{viewIcon('grid', Grid3X3, 'Grid view')}{viewIcon('list', List, 'List view')}{viewIcon('cards', LayoutGrid, 'Cards view')}
+    <Screen title={og ? og.title : 'Photos'} actions={<div className="flex items-center gap-0.5">{viewIcon('grid', Grid3X3, 'Grid view')}{viewIcon('list', List, 'List view')}{viewIcon('cards', LayoutGrid, 'Cards view')}
       {native && <button aria-label="Scan photos" onClick={() => refresh(true)} className="rounded-lg p-1.5 text-muted"><RefreshCw size={18} className={busy ? 'animate-spin' : ''} /></button>}</div>}>
       <div className="mb-2 flex gap-2">
         <div className="flex flex-1 items-center gap-2 rounded-xl bg-surface2 px-3"><SearchIcon size={16} className="text-muted" /><input className="h-10 flex-1 bg-transparent text-sm outline-none" placeholder="Search photos or albums" value={text} onChange={(e) => setText(e.target.value)} /></div>
+        <button aria-label="Group by" className={`rounded-xl px-3 ${group !== 'none' ? 'bg-primary text-white' : 'bg-surface2'}`} onClick={() => setSheet('group')}><Layers size={18} /></button>
         <button aria-label="Sort" className="rounded-xl bg-surface2 px-3" onClick={() => setSheet('sort')}><ArrowDownUp size={18} /></button>
-        <button aria-label="Select all" className="rounded-xl bg-surface2 px-3" onClick={() => { if (mode === 'albums' && !album) setSelAlbums(new Set(albums.map((a) => a.name))); else setSel(new Set(list.map((i) => i.key))); }}><CheckSquare size={18} /></button>
+        <button aria-label="Select" className={`rounded-xl px-3 ${pick ? 'bg-primary text-white' : 'bg-surface2'}`} onClick={() => setPick((v) => !v)}><CheckSquare size={18} /></button>
       </div>
-      <div className="mb-2 flex gap-2">
-        {(['photos', 'albums'] as const).map((m) => <button key={m} onClick={() => { setMode(m); if (m === 'albums') setAlbum(''); clear(); }} className={`flex-1 rounded-xl py-2 text-sm ${mode === m ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{m === 'photos' ? 'Photos' : 'Albums'}</button>)}
-      </div>
-      {album && <button className="mb-2 flex items-center gap-1 text-xs text-primary" onClick={() => { setAlbum(''); setMode('albums'); }}><ChevronLeft size={14} />All albums</button>}
-      {(mode === 'photos' || album) && <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">{IMG_FILTERS.filter(([f]) => f === 'all' || (counts.get(f) ?? 0) > 0 || f === filter).map(([f, l]) => <button key={f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs ${filter === f ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{l}{f !== 'all' && <span className="ml-1 opacity-70">{counts.get(f)}</span>}</button>)}</div>}
-      {all.length > 0 && <div className="mb-2 flex items-center justify-between text-xs text-muted"><span>{mode === 'albums' && !album ? `${albums.length} albums` : `${list.length} photos · ${fmtSize(list.reduce((s, x) => s + x.size, 0))}`}</span>
+      {og && <button className="mb-2 flex items-center gap-1 text-xs text-primary" onClick={() => setOpenG('')}><ChevronLeft size={14} />All groups</button>}
+      {<div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">{IMG_FILTERS.filter(([f]) => f === 'all' || (counts.get(f) ?? 0) > 0 || f === filter).map(([f, l]) => <button key={f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs ${filter === f ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{l}{f !== 'all' && <span className="ml-1 opacity-70">{counts.get(f)}</span>}</button>)}</div>}
+      {all.length > 0 && <div className="mb-2 flex items-center justify-between text-xs text-muted"><span>{showGroups ? `${groups.length} groups · ${base.length} photos` : `${list.length} photos · ${fmtSize(list.reduce((s, x) => s + x.size, 0))}`}</span>
         {(() => { try { return (JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]') as string[]).length > 0; } catch { return false; } })() && <button className="underline" onClick={() => setShowHidden((v) => !v)}>{showHidden ? 'Hide hidden albums' : 'Show hidden albums'}</button>}</div>}
       <div className={selecting ? 'pb-24' : ''}>{body()}</div>
 
       {selecting && <div className="fixed inset-x-0 bottom-0 z-[60] border-t border-white/10 bg-surface/95 p-2 backdrop-blur safe-b">
-        <div className="mb-1 flex items-center justify-between px-2 text-xs"><span>{selKeys.length} photo(s){selAlbums.size ? ` · ${selAlbums.size} album(s)` : ''}</span><button onClick={clear} aria-label="Cancel selection"><X size={16} /></button></div>
+        <div className="mb-1 flex items-center justify-between px-2 text-xs"><span>{selKeys.length} photo(s){selGroups.size ? ` · ${selGroups.size} group(s)` : ''}</span><span className="flex items-center gap-3"><button className="underline" onClick={() => { if (showGroups) setSelAlbums(new Set(groups.map((a) => a.key))); else setSel(new Set(list.map((i) => i.key))); }}>Select all</button><button onClick={clear} aria-label="Cancel selection"><X size={16} /></button></span></div>
         <div className="no-scrollbar flex gap-1 overflow-x-auto">
-          {[
-            [<Heart size={18} />, 'Favorite', doFav, selAlbums.size === 0 && true],
+          {!selKeys.length && <span className="px-2 py-2 text-xs text-muted">Tap photos or albums to select them</span>}
+          {selKeys.length > 0 && [
+            [<Heart size={18} />, 'Favorite', doFav, true],
             [<Info size={18} />, 'Info', () => setSheet('info'), true],
             [<FolderInput size={18} />, 'Move', () => setSheet('move'), native],
             [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && selKeys.length === 1],
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
-            [<EyeOff size={18} />, 'Hide album', doHide, selAlbums.size > 0],
+            [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, 'Trash', doTrash, native],
           ].filter((x) => x[3]).map((x, n) => <button key={n} onClick={x[2] as () => void} className="flex min-w-16 shrink-0 flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] active:bg-white/10">{x[0] as React.ReactNode}{x[1] as string}</button>)}
         </div>
@@ -162,6 +185,9 @@ export function Images() {
 
       <Sheet open={sheet === 'sort'} onClose={() => setSheet(null)} title="Sort photos">
         {SORTS.map(([v, l]) => <Row key={v} title={l} right={sort === v ? <span className="text-primary">✓</span> : undefined} onClick={() => { setSort(v); setSheet(null); }} />)}
+      </Sheet>
+      <Sheet open={sheet === 'group'} onClose={() => setSheet(null)} title="Group by">
+        {GROUPS.map(([v, l, d]) => <Row key={v} title={l} sub={d} right={group === v ? <span className="text-primary">✓</span> : undefined} onClick={() => { setGroup(v); setOpenG(''); clear(); setSheet(null); }} />)}
       </Sheet>
       <Sheet open={sheet === 'info'} onClose={() => setSheet(null)} title="Photo information">
         {selItems.length === 1 ? (() => { const i = selItems[0]; return <>{[['Name', i.name], ['Album', i.folder], ['Size', fmtSize(i.size)], ['Resolution', `${i.width} x ${i.height} (${mp(i).toFixed(1)} MP)`], ['Type', i.mime], ['Modified', when(i.lastModified)], ['Added', when(i.addedAt)]].map(([a, b]) => <Row key={a} title={a} right={<span className="max-w-[60%] truncate text-xs text-muted">{b}</span>} />)}</>; })() : <>

@@ -54,7 +54,7 @@ export function Folders() {
           {visible.map(([f, items]) => {
             const gesture = {
               onPointerDown: () => { timer.current = window.setTimeout(() => { timer.current = -1; setMode(true); toggle(f); }, 500); },
-              onPointerUp: () => clearTimeout(timer.current), onPointerLeave: () => clearTimeout(timer.current), onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+              onPointerUp: () => clearTimeout(timer.current), onPointerLeave: () => clearTimeout(timer.current), onPointerCancel: () => clearTimeout(timer.current), onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
               onClick: () => { if (timer.current === -1) { timer.current = undefined; return; } if (selecting) toggle(f); else nav(`/videos?f=${q(f)}`); },
             };
             const size = items.reduce((a, m) => a + m.size, 0), dur = items.reduce((a, m) => a + (m.duration || 0), 0);
