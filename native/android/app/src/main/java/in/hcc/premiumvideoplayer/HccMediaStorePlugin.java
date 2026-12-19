@@ -506,6 +506,8 @@ public class HccMediaStorePlugin extends Plugin {
             JSObject h = call.getObject("headers");
             i.putExtra("headers", h == null ? "" : h.toString());
             i.putExtra("decoder", call.getString("decoder", "auto"));
+            i.putExtra("marksIn", call.getString("marksIn", ""));
+            i.putExtra("subsIn", call.getString("subsIn", ""));
             JSArray qa = call.getArray("queue");
             if (qa != null && qa.length() > 0) {
                 int n = qa.length();
@@ -555,6 +557,35 @@ public class HccMediaStorePlugin extends Plugin {
                 }
                 o.put("items", arr);
                 o.put("index", d.getIntExtra("qIndex", 0));
+            }
+            String[] mk = d.getStringArrayExtra("marks");
+            if (mk != null) {
+                JSArray ma = new JSArray();
+                for (String m : mk) {
+                    String[] x = m.split("\\|", 2);
+                    if (x.length == 2) {
+                        JSObject e = new JSObject();
+                        e.put("i", Integer.parseInt(x[0]));
+                        e.put("ms", Long.parseLong(x[1]));
+                        ma.put(e);
+                    }
+                }
+                o.put("marks", ma);
+            }
+            String[] sb = d.getStringArrayExtra("subs");
+            if (sb != null) {
+                JSArray sa = new JSArray();
+                for (String m : sb) {
+                    String[] x = m.split("\\|", 3);
+                    if (x.length == 3) {
+                        JSObject e = new JSObject();
+                        e.put("i", Integer.parseInt(x[0]));
+                        e.put("uri", x[1]);
+                        e.put("name", x[2]);
+                        sa.put(e);
+                    }
+                }
+                o.put("subs", sa);
             }
         }
         call.resolve(o);

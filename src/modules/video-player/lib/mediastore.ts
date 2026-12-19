@@ -28,7 +28,7 @@ interface Plugin {
   decoderSupport(o: { mimes: string[] }): Promise<Record<string, { ok: boolean; hw: boolean }>>;
   openExternal(o: { kind: string; id: number }): Promise<void>;
   takeOpenIntent(): Promise<{ uri?: string; name?: string; mime?: string }>;
-  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string }): Promise<{ positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
+  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string; marksIn?: string; subsIn?: string }): Promise<{ marks?: { i: number; ms: number }[]; subs?: { i: number; uri: string; name: string }[]; positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
   getVolume(): Promise<{ value: number }>;
   setVolume(o: { value: number }): Promise<void>;
   getBrightness(): Promise<{ value: number }>;

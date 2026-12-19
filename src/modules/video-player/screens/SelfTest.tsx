@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Check, Copy, Play, X, Minus } from 'lucide-react';
-import { Screen, Section } from '../ui/ui';
+import { Row, Screen, Section } from '../ui/ui';
 import { db } from '../db';
 import { getSettings } from '../settings';
 import { APP_BUILD } from '../lib/update';
@@ -69,7 +69,20 @@ async function runAll(set: (r: R[]) => void) {
   return out;
 }
 
+const CHECKS = [
+  'Device scan finds my videos and music', 'Video plays (MP4) with sound', 'MKV / HEVC video plays (native player)', 'Screen-recording video (720x1600) plays',
+  'Portrait video fills the screen', 'Back button closes sheets, then leaves screens (not the app)', 'Picture-in-Picture on Home press', 'Thumbnails appear without freezing',
+  'Resume continues from the last position', 'Next / previous in the native player', 'Rename a file on the phone', 'Move a file to another folder',
+  'Trash a file (system dialog)', 'Select a Group (Folder) in the video library', 'Open with HCC Player from another app', 'Photos: scan, filters, group by',
+  'Photos: move / rename / trash', 'DLNA: TV button finds my TV', 'Lock-screen controls while playing', 'Update screen finds the newest build',
+] as const;
+type Mark = 'pass' | 'fail' | undefined;
+const CK = 'hcc.checklist';
+function loadMarks(): Record<string, Mark> { try { return JSON.parse(localStorage.getItem(CK) ?? '{}'); } catch { return {}; } }
+
 export function SelfTest() {
+  const [marks, setMarks] = useState<Record<string, Mark>>(loadMarks);
+  const mark = (n: string, v: Mark) => setMarks((m) => { const x = { ...m, [n]: m[n] === v ? undefined : v }; try { localStorage.setItem(CK, JSON.stringify(x)); } catch { /* storage unavailable */ } return x; });
   const [rows, setRows] = useState<R[]>([]);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState('');
@@ -89,7 +102,8 @@ export function SelfTest() {
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],
   ];
-  const report = () => `HCC self-test · ${new Date().toISOString()}\n` + rows.map((r) => `[${r.st.toUpperCase()}] ${r.name}${r.note ? ' — ' + r.note : ''}`).join('\n');
+  const report = () => `HCC self-test · ${new Date().toISOString()} · build ${APP_BUILD || 'dev'}\n` + rows.map((r) => `[${r.st.toUpperCase()}] ${r.name}${r.note ? ' — ' + r.note : ''}`).join('\n')
+    + `\n\nPhone checklist\n` + CHECKS.map((c) => `[${(marks[c] ?? 'not tested').toUpperCase()}] ${c}`).join('\n');
   const copy = async () => {
     try { await navigator.clipboard.writeText(report()); toast('Report copied'); }
     catch {
@@ -102,7 +116,7 @@ export function SelfTest() {
     <Screen title="Self-test">
       <div className="flex gap-2">
         <button disabled={busy} onClick={run} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-semibold disabled:opacity-50"><Play size={16} />{busy ? 'Running…' : 'Run checks'}</button>
-        <button disabled={!rows.length} onClick={copy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-surface py-3 text-sm font-semibold disabled:opacity-40"><Copy size={16} />Copy report</button>
+        <button onClick={copy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-surface py-3 text-sm font-semibold disabled:opacity-40"><Copy size={16} />Copy report</button>
       </div>
       <Section title="Active tests">
         {tests.map(([n, fn]) => (
@@ -110,6 +124,16 @@ export function SelfTest() {
             <span>{n}</span><span className="text-xs text-muted">{!native && !n.includes('playback') ? 'Android only' : active === n ? 'running…' : 'tap'}</span>
           </button>
         ))}
+      </Section>
+      <Section title={`Phone checklist (${CHECKS.filter((c) => marks[c] === 'pass').length}/${CHECKS.length} passed)`}>
+        {CHECKS.map((c) => (
+          <div key={c} className="flex items-center gap-2 px-4 py-2.5 text-sm">
+            <span className="min-w-0 flex-1">{c}</span>
+            <button aria-label={`Pass: ${c}`} onClick={() => mark(c, 'pass')} className={`rounded-lg px-2.5 py-1 text-xs ${marks[c] === 'pass' ? 'bg-emerald-600 text-white' : 'bg-surface2 text-muted'}`}>Pass</button>
+            <button aria-label={`Fail: ${c}`} onClick={() => mark(c, 'fail')} className={`rounded-lg px-2.5 py-1 text-xs ${marks[c] === 'fail' ? 'bg-red-600 text-white' : 'bg-surface2 text-muted'}`}>Fail</button>
+          </div>
+        ))}
+        <Row title="Reset checklist" onClick={() => { setMarks({}); try { localStorage.removeItem(CK); } catch { /* storage unavailable */ } }} />
       </Section>
       {rows.length > 0 && <Section title="Results">
         {rows.map((r) => (
@@ -119,7 +143,7 @@ export function SelfTest() {
           </div>
         ))}
       </Section>}
-      <p className="px-1 text-center text-xs text-muted">Run checks, tap the 4 active tests, then Copy report and send it to me.</p>
+      <p className="px-1 text-center text-xs text-muted">Run checks, tap the active tests, mark the phone checklist, then Copy report and send it to me.</p>
     </Screen>
   );
 }

@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -197,6 +198,10 @@ public class NativePlayerActivity extends Activity {
             }
         });
         bar.addView(sleepChip, cp);
+        abChip = chip("A-B", v -> abStep());
+        bar.addView(abChip, cp);
+        bar.addView(chip("Marks", v -> showMarks()), cp);
+        bar.addView(chip("Sub+", v -> pickSubtitle()), cp);
         if (Build.VERSION.SDK_INT >= 26) bar.addView(chip("PiP", v -> enterPip()), cp);
         bar.addView(chip("Lock", v -> setLocked(true)), cp);
 
@@ -317,6 +322,158 @@ public class NativePlayerActivity extends Activity {
         }
     }
 
+
+    /* ---- A-B repeat, bookmarks and external subtitles (same ideas as the web player) ---- */
+    private TextView abChip;
+    private int abState = 0;
+    private long abA = 0;
+    private long abB = 0;
+    private final ArrayList<String> marksOut = new ArrayList<>();
+    private final ArrayList<String> subsOut = new ArrayList<>();
+    private JSONArray marksIn = new JSONArray();
+    private JSONArray subsIn = new JSONArray();
+    private static final int REQ_SUB = 7401;
+
+    private final Runnable abTick = new Runnable() {
+        @Override
+        public void run() {
+            if (player != null && abState == 2 && player.getCurrentPosition() >= abB) player.seekTo(abA);
+            ui.postDelayed(this, 200);
+        }
+    };
+
+    private void abStep() {
+        if (player == null) return;
+        if (abState == 0) {
+            abA = player.getCurrentPosition();
+            abState = 1;
+            abChip.setText("A…");
+            showHud("A set. Tap again for B");
+        } else if (abState == 1) {
+            long b = player.getCurrentPosition();
+            if (b <= abA + 500) {
+                showHud("B must be after A");
+                return;
+            }
+            abB = b;
+            abState = 2;
+            abChip.setText("A-B on");
+            showHud("Repeating this part");
+        } else {
+            abState = 0;
+            abChip.setText("A-B");
+            showHud("A-B repeat off");
+        }
+    }
+
+    private static String clock(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) : String.format("%d:%02d", s / 60, s % 60);
+    }
+
+    private void showMarks() {
+        if (player == null) return;
+        final int idx = player.getCurrentMediaItemIndex();
+        final ArrayList<String> labels = new ArrayList<>();
+        final ArrayList<Long> times = new ArrayList<>();
+        labels.add("+ Add bookmark here (" + clock(player.getCurrentPosition()) + ")");
+        times.add(-1L);
+        for (int k = 0; k < marksIn.length(); k++) {
+            JSONObject o = marksIn.optJSONObject(k);
+            if (o != null && o.optInt("i", 0) == idx) {
+                labels.add(clock(o.optLong("t", 0L) * 1000L) + "  " + o.optString("l", ""));
+                times.add(o.optLong("t", 0L) * 1000L);
+            }
+        }
+        for (String m : marksOut) {
+            String[] p = m.split("\\|", 2);
+            if (p.length == 2 && p[0].equals(String.valueOf(idx))) {
+                labels.add(clock(Long.parseLong(p[1])) + "  Bookmark (new)");
+                times.add(Long.parseLong(p[1]));
+            }
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Bookmarks, chapters and doubts").setItems(labels.toArray(new String[0]), (dlg, which) -> {
+            if (player == null) return;
+            if (which == 0) {
+                marksOut.add(idx + "|" + player.getCurrentPosition());
+                showHud("Bookmark saved at " + clock(player.getCurrentPosition()));
+            } else {
+                player.seekTo(times.get(which));
+            }
+        }).setNegativeButton("Close", null).show();
+    }
+
+    private void pickSubtitle() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/x-subrip", "text/vtt", "text/plain", "text/x-ssa", "application/octet-stream"});
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, REQ_SUB);
+        } catch (Exception e) {
+            Toast.makeText(this, "No file picker found", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static String subMime(String name) {
+        String n = name == null ? "" : name.toLowerCase();
+        if (n.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+        if (n.endsWith(".ass") || n.endsWith(".ssa")) return MimeTypes.TEXT_SSA;
+        return MimeTypes.APPLICATION_SUBRIP;
+    }
+
+    private static MediaItem.SubtitleConfiguration subConfig(Uri u, String name) {
+        return new MediaItem.SubtitleConfiguration.Builder(u).setMimeType(subMime(name)).setLabel(name == null || name.isEmpty() ? "External" : name)
+            .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_SUB || res != RESULT_OK || data == null || data.getData() == null || player == null) return;
+        try {
+            Uri u = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+                // not persistable: works for this session only
+            }
+            String name = "subtitle";
+            try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) name = c.getString(0);
+            } catch (Exception ignored) {
+                // keep default name
+            }
+            int idx = player.getCurrentMediaItemIndex();
+            long pos = player.getCurrentPosition();
+            MediaItem cur = player.getCurrentMediaItem();
+            if (cur == null) return;
+            List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>(cur.localConfiguration != null ? cur.localConfiguration.subtitleConfigurations : new ArrayList<MediaItem.SubtitleConfiguration>());
+            subs.add(subConfig(u, name));
+            player.replaceMediaItem(idx, cur.buildUpon().setSubtitleConfigurations(subs).build());
+            player.seekTo(idx, pos);
+            subsOut.add(idx + "|" + u + "|" + name);
+            showHud("Subtitle added: " + name);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not load that subtitle", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private List<MediaItem.SubtitleConfiguration> savedSubs(int index) {
+        List<MediaItem.SubtitleConfiguration> out = new ArrayList<>();
+        for (int k = 0; k < subsIn.length(); k++) {
+            JSONObject o = subsIn.optJSONObject(k);
+            if (o != null && o.optInt("i", -1) == index) {
+                try {
+                    out.add(subConfig(Uri.parse(o.getString("uri")), o.optString("name", "")));
+                } catch (Exception ignored) {
+                    // skip a broken entry
+                }
+            }
+        }
+        return out;
+    }
 
     private HccDlna.Dev tvDev;
     private android.media.session.MediaSession msession;
@@ -470,6 +627,15 @@ public class NativePlayerActivity extends Activity {
                 Toast.makeText(NativePlayerActivity.this, "Cannot play this file (" + e.getErrorCodeName() + ")", Toast.LENGTH_LONG).show();
             }
         });
+        try {
+            String mi = in.getStringExtra("marksIn");
+            if (mi != null && mi.length() > 2) marksIn = new JSONArray(mi);
+            String si = in.getStringExtra("subsIn");
+            if (si != null && si.length() > 2) subsIn = new JSONArray(si);
+        } catch (Exception ignored) {
+            // bad extras: continue without bookmarks / saved subtitles
+        }
+        ui.post(abTick);
         List<MediaItem> items = new ArrayList<>();
         String[] qu = in.getStringArrayExtra("qUris");
         String[] qt = in.getStringArrayExtra("qTitles");
@@ -480,6 +646,7 @@ public class NativePlayerActivity extends Activity {
                 items.add(new MediaItem.Builder()
                     .setUri(Uri.parse(qu[k]))
                     .setMediaMetadata(new MediaMetadata.Builder().setTitle(qt != null && k < qt.length ? qt[k] : "").build())
+                    .setSubtitleConfigurations(savedSubs(k))
                     .build());
             }
             if (index < 0 || index >= items.size()) index = 0;
@@ -488,6 +655,7 @@ public class NativePlayerActivity extends Activity {
             items.add(new MediaItem.Builder()
                 .setUri(Uri.parse(uri))
                 .setMediaMetadata(new MediaMetadata.Builder().setTitle(title != null ? title : "").build())
+                .setSubtitleConfigurations(savedSubs(0))
                 .build());
             index = 0;
         }
@@ -521,6 +689,7 @@ public class NativePlayerActivity extends Activity {
         ui.removeCallbacks(poll);
         ui.removeCallbacks(sleepRun);
         ui.removeCallbacks(sessionTick);
+        ui.removeCallbacks(abTick);
         if (tvDev != null) HccDlna.stop(tvDev);
         if (msession != null) {
             msession.release();
@@ -532,6 +701,8 @@ public class NativePlayerActivity extends Activity {
         r.putExtra("qDur", qDur);
         r.putExtra("qDone", qDone);
         r.putExtra("qIndex", player != null ? player.getCurrentMediaItemIndex() : 0);
+        r.putExtra("marks", marksOut.toArray(new String[0]));
+        r.putExtra("subs", subsOut.toArray(new String[0]));
         if (player != null) {
             r.putExtra("positionMs", player.getCurrentPosition());
             r.putExtra("durationMs", player.getDuration());

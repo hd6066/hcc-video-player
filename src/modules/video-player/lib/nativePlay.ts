@@ -37,6 +37,11 @@ export async function shouldUseNative(m: MediaItem): Promise<boolean> {
   return nativePlayerAvailable(); // engine 'native': every file the native player can reach
 }
 
+type SavedSub = { uri: string; name: string };
+const subKey = (k: string) => `hcc.nsub.${k}`;
+function loadSubs(key: string): SavedSub[] { try { return JSON.parse(localStorage.getItem(subKey(key)) ?? '[]'); } catch { return []; } }
+function saveSub(key: string, uri: string, name: string) { try { const l = loadSubs(key).filter((s) => s.uri !== uri); l.push({ uri, name }); localStorage.setItem(subKey(key), JSON.stringify(l.slice(-5))); } catch { /* storage unavailable */ } }
+
 /** Opens the native player (with the whole queue, so next / previous / auto-next work) and stores every item's resume position afterwards. */
 export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<boolean> {
   const uri = nativeUri(m); if (!uri) return false;
@@ -52,7 +57,16 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
   const index = part.findIndex((x) => x.key === m.key);
   const startMs = queue[index]?.startMs ?? 0;
   try {
-    const r = await nativeShell.openNative({ uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder });
+    // bookmarks / chapters / doubts of every queued video, and external subtitles chosen earlier
+    const marks = await db.bookmarks.where('key').anyOf(part.map((x) => x.key)).toArray();
+    const marksIn = JSON.stringify(marks.map((b) => ({ i: part.findIndex((x) => x.key === b.key), t: Math.floor(b.t), l: b.label || b.kind })).filter((b) => b.i >= 0));
+    const subsIn = JSON.stringify(part.flatMap((x, i) => loadSubs(x.key).map((s) => ({ i, uri: s.uri, name: s.name }))));
+    const r = await nativeShell.openNative({ uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn });
+    for (const mk of r.marks ?? []) {
+      const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
+      await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });
+    }
+    for (const s of r.subs ?? []) { const it = part[s.i]; if (it) saveSub(it.key, s.uri, s.name); }
     const priv = getSettings().security.privateMode;
     const save = async (it: MediaItem, posMs: number, durMs: number, done: boolean) => {
       if (priv && !it.private) return;
