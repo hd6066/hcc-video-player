@@ -295,3 +295,7 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Native player: a decode/format error now opens a dialog with the error code and a hint (software decoder / Open with).
 - Self-test: "no fingerprint hardware" is shown as n/a instead of FAIL.
 - Open: MKV/HEVC failure on the test phone (error code needed), "web player controls not working" (details needed).
+
+### Patch 60: native seek bar, web-engine diagnosis
+- Native player: own large seek bar (time, slider, duration) above the system gesture area; Media3's thin bar (disabled for files that report "not seekable", e.g. MKV without cues, and hard to hit at the screen edge) is hidden. Seeking uses player.seekTo, which also works for unseekable MKV (slower).
+- Web engine failing for every device video: cause not yet known. Self-test has "Test: web engine on a device video" (status of the first bytes served by the app, <video> error code, readyState, size, time moved). The "does not start here" screen now shows the same numbers in brackets.

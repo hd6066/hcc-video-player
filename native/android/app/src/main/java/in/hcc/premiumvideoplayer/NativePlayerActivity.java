@@ -208,6 +208,7 @@ public class NativePlayerActivity extends Activity {
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
         bp.setMargins(dp(8), dp(8), dp(8), 0);
         root.addView(bar, bp);
+        buildSeekRow();
 
         hud = new TextView(this);
         hud.setTextColor(Color.WHITE);
@@ -228,6 +229,7 @@ public class NativePlayerActivity extends Activity {
 
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> {
             if (!locked) bar.setVisibility(vis == View.VISIBLE ? View.VISIBLE : View.GONE);
+            if (seekRow != null) seekRow.setVisibility(bar.getVisibility());
         });
 
         final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -269,6 +271,7 @@ public class NativePlayerActivity extends Activity {
         locked = on;
         view.setUseController(!on);
         bar.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (seekRow != null) seekRow.setVisibility(bar.getVisibility());
         unlockBtn.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) view.showController();
     }
@@ -333,6 +336,84 @@ public class NativePlayerActivity extends Activity {
     private JSONArray marksIn = new JSONArray();
     private JSONArray subsIn = new JSONArray();
     private static final int REQ_SUB = 7401;
+
+    /* ---- own big seek bar: Media3's thin bar sits in the system gesture area and is disabled for files that report "not seekable" ---- */
+    private LinearLayout seekRow;
+    private android.widget.SeekBar seekBar;
+    private TextView seekPos;
+    private TextView seekDur;
+    private boolean dragging = false;
+
+    private void buildSeekRow() {
+        seekRow = new LinearLayout(this);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(150, 0, 0, 0));
+        bg.setCornerRadius(dp(24));
+        seekRow.setBackground(bg);
+        seekRow.setPadding(dp(14), dp(4), dp(14), dp(4));
+        seekPos = new TextView(this);
+        seekPos.setTextColor(Color.WHITE);
+        seekPos.setTextSize(12);
+        seekPos.setText("0:00");
+        seekDur = new TextView(this);
+        seekDur.setTextColor(Color.WHITE);
+        seekDur.setTextSize(12);
+        seekDur.setText("0:00");
+        seekBar = new android.widget.SeekBar(this);
+        seekBar.setMax(1000);
+        seekBar.setPadding(dp(14), dp(10), dp(14), dp(10));
+        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser && player != null && player.getDuration() > 0) seekPos.setText(clock(player.getDuration() * progress / 1000L));
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar sb) {
+                dragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar sb) {
+                dragging = false;
+                if (player != null && player.getDuration() > 0) player.seekTo(player.getDuration() * sb.getProgress() / 1000L);
+            }
+        });
+        seekRow.addView(seekPos);
+        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        seekRow.addView(seekDur);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        sp.setMargins(dp(12), 0, dp(12), dp(44));
+        root.addView(seekRow, sp);
+        try {
+            // hide Media3's own thin bar and its time texts so there are not two
+            for (String n : new String[]{"exo_progress", "exo_position", "exo_duration"}) {
+                int id = getResources().getIdentifier(n, "id", getPackageName());
+                View v = id != 0 ? view.findViewById(id) : null;
+                if (v != null) v.setVisibility(View.GONE);
+            }
+        } catch (Exception ignored) {
+            // keep both bars if the ids are not found
+        }
+        ui.post(seekTick);
+    }
+
+    private final Runnable seekTick = new Runnable() {
+        @Override
+        public void run() {
+            if (player != null && seekBar != null && !dragging) {
+                long d = player.getDuration();
+                if (d > 0) {
+                    seekBar.setProgress((int) (player.getCurrentPosition() * 1000L / d));
+                    seekPos.setText(clock(player.getCurrentPosition()));
+                    seekDur.setText(clock(d));
+                }
+            }
+            ui.postDelayed(this, 250);
+        }
+    };
 
     private final Runnable abTick = new Runnable() {
         @Override
@@ -700,6 +781,7 @@ public class NativePlayerActivity extends Activity {
         ui.removeCallbacks(sleepRun);
         ui.removeCallbacks(sessionTick);
         ui.removeCallbacks(abTick);
+        ui.removeCallbacks(seekTick);
         if (tvDev != null) HccDlna.stop(tvDev);
         if (msession != null) {
             msession.release();
@@ -741,6 +823,7 @@ public class NativePlayerActivity extends Activity {
         inPipMode = inPip;
         if (view != null) view.setUseController(!inPip && !locked);
         if (bar != null) bar.setVisibility(inPip ? View.GONE : View.VISIBLE);
+        if (seekRow != null && bar != null) seekRow.setVisibility(bar.getVisibility());
     }
 
     private boolean inPipMode = false;

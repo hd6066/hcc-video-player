@@ -150,7 +150,7 @@ class Player {
       if (v.currentTime > 0.3 && v.videoWidth) return;
       this.noPicChecked = true;
       v.pause();
-      this.set({ playing: false, buffering: false, error: { code: 'novideo', title: 'This video does not start here', detail: 'The built-in web engine could not start this file (some screen recordings and unusual encodes). The native player can usually play it.' } });
+      this.set({ playing: false, buffering: false, error: { code: 'novideo', title: 'This video does not start here', detail: `The built-in web engine could not start this file (some screen recordings and unusual encodes). The native player can usually play it. [ready ${v.readyState}, net ${v.networkState}, size ${v.videoWidth}x${v.videoHeight}, time ${v.currentTime.toFixed(1)}s]` } });
       try { this.onNoPicture?.(it); } catch { /* ignore */ }
     }, 6000);
   }

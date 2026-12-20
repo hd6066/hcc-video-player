@@ -80,6 +80,32 @@ type Mark = 'pass' | 'fail' | undefined;
 const CK = 'hcc.checklist';
 function loadMarks(): Record<string, Mark> { try { return JSON.parse(localStorage.getItem(CK) ?? '{}'); } catch { return {}; } }
 
+/** Plays the first device video in a plain <video> and reports exactly what the WebView does (status of the first bytes, error code, size, time moved). */
+async function webDeviceTest(): Promise<string> {
+  const vids = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video').limit(1).toArray();
+  const m = vids[0];
+  if (!m) throw new Error('no device videos in the library yet (run a device scan first)');
+  const id = m.key.split(':')[2];
+  const url = `/_hcc_media_/video/${id}`;
+  let fetched = '';
+  try {
+    const r = await fetch(url, { headers: { Range: 'bytes=0-99' } });
+    const b = await r.arrayBuffer();
+    fetched = `first bytes: HTTP ${r.status}, ${b.byteLength} bytes, ${r.headers.get('content-type') ?? 'no type'}`;
+  } catch (e) { fetched = `first bytes FAILED: ${(e as Error).message}`; }
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  const res = await new Promise<string>((done) => {
+    const fin = (why: string) => { const out = `${why}: error=${v.error ? `${v.error.code} ${v.error.message}` : 'none'}, ready=${v.readyState}, net=${v.networkState}, size=${v.videoWidth}x${v.videoHeight}, time=${v.currentTime.toFixed(2)}s`; v.pause(); v.removeAttribute('src'); v.load(); done(out); };
+    v.onerror = () => fin('web engine error');
+    v.onplaying = () => setTimeout(() => fin(v.currentTime > 0.3 && v.videoWidth ? 'web engine PLAYS' : 'started but did not move'), 2500);
+    void v.play().catch((e) => fin(`play() rejected (${(e as Error).name})`));
+    setTimeout(() => fin('no start within 8 s'), 8000);
+  });
+  if (!/PLAYS/.test(res)) throw new Error(`"${m.name}" (${m.ext}) ${fetched}; ${res}`);
+  return `"${m.name}" ${fetched}; ${res}`;
+}
+
 export function SelfTest() {
   const [marks, setMarks] = useState<Record<string, Mark>>(loadMarks);
   const mark = (n: string, v: Mark) => setMarks((m) => { const x = { ...m, [n]: m[n] === v ? undefined : v }; try { localStorage.setItem(CK, JSON.stringify(x)); } catch { /* storage unavailable */ } return x; });
@@ -101,6 +127,7 @@ export function SelfTest() {
   const tests: [string, () => Promise<string>][] = [
     ['Test: video playback pipeline', playbackTest],
     ['Test: video thumbnails', thumbProbe],
+    ['Test: web engine on a device video', webDeviceTest],
     ['Test: background service (3 s)', async () => { await nativeShell.startBackground({ title: 'HCC self-test' }); await sleep(3000); await nativeShell.stopBackground(); return 'started & stopped; a notification should have appeared'; }],
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],
