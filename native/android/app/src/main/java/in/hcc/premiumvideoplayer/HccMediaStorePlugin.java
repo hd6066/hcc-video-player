@@ -64,6 +64,20 @@ public class HccMediaStorePlugin extends Plugin {
         return Build.VERSION.SDK_INT >= 33 ? new String[] { "video", "audio" } : new String[] { "storage" };
     }
 
+    /** JS numbers arrive as Integer for small values; older Capacitor getLong() returns null for those, so read the number ourselves. */
+    static Long idOf(PluginCall call) {
+        Object v = call.getData().opt("id");
+        if (v instanceof Number) return ((Number) v).longValue();
+        if (v instanceof String) {
+            try {
+                return Long.parseLong((String) v);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     static Uri baseFor(String kind) {
         if ("audio".equals(kind)) return MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         if ("image".equals(kind)) return MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
@@ -451,7 +465,7 @@ public class HccMediaStorePlugin extends Plugin {
     @PluginMethod
     public void openExternal(PluginCall call) {
         try {
-            Long id = call.getLong("id");
+            Long id = idOf(call);
             String k = call.getString("kind", "video");
             if (id == null) { call.reject("id required"); return; }
             Uri u = ContentUris.withAppendedId(baseFor(k), id);
@@ -668,7 +682,7 @@ public class HccMediaStorePlugin extends Plugin {
     @PluginMethod
     public void renameMedia(PluginCall call) {
         try {
-            Long id = call.getLong("id");
+            Long id = idOf(call);
             String name = call.getString("name", "");
             if (id == null || name == null) {
                 call.reject("id and name required");
@@ -1034,7 +1048,7 @@ public class HccMediaStorePlugin extends Plugin {
             call.reject("Media permission not granted");
             return;
         }
-        Long id = call.getLong("id");
+        Long id = idOf(call);
         int size = call.getInt("size", 320);
         if (id == null) {
             call.reject("id required");

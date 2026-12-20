@@ -625,6 +625,16 @@ public class NativePlayerActivity extends Activity {
             public void onPlayerError(PlaybackException e) {
                 error = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Toast.makeText(NativePlayerActivity.this, "Cannot play this file (" + e.getErrorCodeName() + ")", Toast.LENGTH_LONG).show();
+                try {
+                    String tip = e.getErrorCodeName().contains("DECODER") || e.getErrorCodeName().contains("DECODING")
+                        ? "\n\nThis phone's video decoder could not handle the file (often HEVC / 10-bit / high resolution). Try Settings > Decoder > Decoder preference = Software, or play it with another app (Open with)."
+                        : e.getErrorCodeName().contains("IO") || e.getErrorCodeName().contains("NETWORK") ? "\n\nThe file or network could not be read." : "";
+                    new android.app.AlertDialog.Builder(NativePlayerActivity.this).setTitle("Cannot play this file")
+                        .setMessage(e.getErrorCodeName() + (e.getMessage() != null ? "\n" + e.getMessage() : "") + tip)
+                        .setPositiveButton("OK", null).show();
+                } catch (Exception ignored) {
+                    // activity already closing
+                }
             }
         });
         try {

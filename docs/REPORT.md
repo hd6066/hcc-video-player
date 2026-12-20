@@ -289,3 +289,9 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 58: Photos in Global Search
 - Global search now has a Photos group (thumbnail strip + "Open N matching photos" which opens the Photos screen with the search text applied).
+
+### Patch 59: fixes from the first real-phone Self-test
+- Rename and native thumbnail probe failed ("id required"): `PluginCall.getLong()` returns null for small JS integers on this Capacitor version. New `idOf(call)` reads the number directly in thumb, openExternal and renameMedia.
+- Native player: a decode/format error now opens a dialog with the error code and a hint (software decoder / Open with).
+- Self-test: "no fingerprint hardware" is shown as n/a instead of FAIL.
+- Open: MKV/HEVC failure on the test phone (error code needed), "web player controls not working" (details needed).

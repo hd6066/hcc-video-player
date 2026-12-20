@@ -92,7 +92,10 @@ export function SelfTest() {
   const push = (r: R) => setRows((x) => [...x.filter((y) => y.name !== r.name), r]);
   const active_test = async (name: string, fn: () => Promise<string>) => {
     setActive(name);
-    try { push({ name, st: 'pass', note: await fn() }); } catch (e) { push({ name, st: 'fail', note: String((e as Error)?.message ?? e) }); }
+    try { push({ name, st: 'pass', note: await fn() }); } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      push(/not available|no biometric|hardware/i.test(msg) && name.includes('biometric') ? { name, st: 'na', note: `${msg} (this phone has no fingerprint/face lock set up: not a bug)` } : { name, st: 'fail', note: msg });
+    }
     setActive('');
   };
   const tests: [string, () => Promise<string>][] = [
