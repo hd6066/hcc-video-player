@@ -35,9 +35,16 @@ export function setAutoPip(enabled: boolean, w: number, h: number, playing = tru
 }
 
 let bg = false;
-export function startBackground(title: string) {
+export function startBackground(title: string, playing = true) {
   if (!Capacitor.isNativePlatform()) return;
-  bg = true; void P.startBackground({ title }).catch(() => { bg = false; });
+  bg = true; void P.startBackground({ title, playing }).catch(() => { bg = false; });
+}
+/** Notification buttons (Previous / Play-Pause / Next) -> player. Returns an unsubscribe. */
+export function onBackgroundAction(cb: (a: string) => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => 0;
+  let h: { remove(): Promise<void> } | null = null; let dead = false;
+  void P.addListener('bgAction', (e) => cb(e.action)).then((x) => { if (dead) void x.remove(); else h = x; }).catch(() => 0);
+  return () => { dead = true; if (h) void h.remove(); };
 }
 export function stopBackground() {
   if (!bg || !Capacitor.isNativePlatform()) return;

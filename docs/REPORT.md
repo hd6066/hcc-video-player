@@ -1,6 +1,6 @@
 # Implementation Report
 
-Status date: Phase 10 of 10 patched. Everything below marked "web" was verified in headless Chrome only. Everything marked "native" is Android Java code that is built by CI but has NOT been confirmed on a real phone unless the user has said so.
+Status date: 2026-12-20, Patch 67 (summary sections refreshed in Patch 68). Everything below marked "web" was verified in headless Chrome only. Everything marked "native" is Android Java code that is built by CI but has NOT been confirmed on a real phone unless the user has said so.
 
 ## Implemented Features
 - Library and file management: Group by chooser (Layers button): name (episodes and numbered lectures in order), watch status, date, resolution, duration, file size, format, orientation, source, or none, import (picker), Android device scan of all videos and music (native, MediaStore), thumbnails (cached), folders, search, sort, grid/list, favorites, recent, continue watching, multi-select, rename/move/remove (library only), duplicate detection, hidden folders, private folder, paged list rendering.
@@ -14,6 +14,7 @@ Status date: Phase 10 of 10 patched. Everything below marked "web" was verified 
 - Educational mode: notes, bookmarks, chapters, doubts, quiz with pop-up, formulas, PDF attachments, teacher comments (local), completion and analytics, revision playlist.
 - AI (optional): summary, transcript search, ask, chapters, subtitle translation via a backend function you deploy yourself.
 - Backup/restore of settings and playlists, custom themes, playback profiles.
+- Phases 48-67: one player (native Media3 for everything it can reach, web engine for the rest); manual hardware/software decoder choice and a decoder table for this phone; DLNA "TV" casting and system Cast panel (framework-only, TV-tested by nobody yet); lock-screen Media Session; YouTube links via the official embed; Photos section (scan, filters, Group by, albums, select/move/rename/trash/favourite/share, viewer with pinch zoom, slideshow, view-only rotate); native player extras (own seek bar, A-B, bookmarks, external subtitles, app subtitle style, error dialog); notification buttons (Previous / Play-Pause / Next); Self-test with a 20-item phone checklist; first-run welcome card; Share for photos and videos.
 - Later phases (23-47): Dashboard with goals, achievements and insights; auto-PiP over other apps; Back-button state memory; native overlay controls; real rename and real Move of device files (MediaStore); selection Info, Smart select, Collections (files + playlists) and Smart Collections; folder selection; Grid/List/Cards views for files, groups and folders; videos inside ZIP files; "Open with HCC Player" from other apps and "Open in another app" from the library; Global search; settings search; premium Home and navigation polish.
 
 ## Modified Files
@@ -26,34 +27,39 @@ dexie, dexie-react-hooks, hls.js, dashjs, lucide-react, react 18, @capacitor/cor
 Local Dexie DB `hcc-video-player` only (media, positions, perVideo, skips, history, downloads, dlChunks, playlists, bookmarks, notes, quizzes, learning, aiCache and more). No Supabase tables.
 
 ## Android Requirements
-Android 6+ (PiP needs 8+, notifications permission on 13+). Permissions added by CI: READ_MEDIA_VIDEO, READ_MEDIA_AUDIO, READ_EXTERNAL_STORAGE (to API 32), FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, USE_BIOMETRIC. allowMixedContent is on so http:// streams work. See ANDROID_NATIVE.md.
+Android 6+ (PiP needs 8+, notifications permission on 13+). Permissions added by CI: READ_MEDIA_VIDEO, READ_MEDIA_AUDIO, READ_MEDIA_IMAGES, READ_EXTERNAL_STORAGE (to API 32), FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, USE_BIOMETRIC, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE, REQUEST_INSTALL_PACKAGES. Cleartext http is allowed (DLNA and user stream URLs). allowMixedContent is on so http:// streams work. See ANDROID_NATIVE.md.
 
 ## Supported Formats
-Whatever the phone's Chromium WebView decodes: MP4/H.264 everywhere; WebM, VP9, AV1, HEVC depend on the device. MKV, AVI, TS, 3GP, MOV are NOT guaranteed: they may fail or play without sound. The app does not advertise a format as playable unless the browser says it can (Decoder screen).
+Two engines. Native Media3 (default on Android): MP4, MKV, WebM, TS, MOV, 3GP and common codecs the phone's decoders support (see Settings > Decoder table for the exact list). Web engine: whatever the WebView decodes. AVI and WMV: not supported by either. MKV/HEVC native playback has failed once on the user's phone and is unresolved (error text not yet received). The app does not advertise a format as playable unless the browser says it can (Decoder screen).
 
 ## Unsupported / Not Implemented
-- A full native engine inside our own controls. Phase 11 adds a separate Media3/ExoPlayer screen only for MKV/TS/FLV/MPG (see Phase 11 in the patch log); AVI and WMV still unsupported, no manual hardware/software decoder choice, no 8K/HDR guarantees
+- AVI and WMV (ExoPlayer does not play them); 8K/HDR only where the phone's decoder allows (not guaranteed)
+- Google Cast SDK sender (Chromecast app-to-TV): not built. DLNA and the system Cast panel exist but are untested with a real TV
+- System-wide floating player over other apps (needs draw-over-apps permission); virtualizer
 - Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
-- Rename and Move of device files exist since Phases 28/38 but are NOT verified on a phone (Move: Android 10+, destinations only Movies/DCIM/Download for video, Music/Download/Podcasts for audio). Delete is Move to Trash, Android 11+ only
-- Chromecast and DLNA/UPnP (need the Google Cast SDK / a UPnP stack and real TVs to test; deliberately not faked), system-wide floating player over other apps (needs the draw-over-apps permission), multi-window beyond what Android gives for free, virtualizer
+- Native player has no notes, quiz or learning tools, and does not apply the subtitle font family
+- Photo rotate is view-only (not saved to the file); no photo editing
 - Speech-to-text, cloud sync, teacher-to-student sharing
 - Study Hub and Smart Quiz: adapter only (integration/hccBridge.ts, quizzes export as hcc-quiz-v1 JSON)
+- AI backend: code exists, not deployed by me, never tested against a real provider
 - Plain MP4 with custom request headers on web; DASH over CORS-blocked hosts
+- YouTube: official embed only; no download or stream extraction
 - Screenshot prevention and DRM bypass: neither provided nor claimed
 
 ## Testing Results
 - npm run build passes; tsc clean.
 - Headless Chrome (web engine) end-to-end scripts, all with zero console errors: player buttons, library import and selection, playlists (create, reorder, play, rename, copy), duplicates, update check (mock), speed/A-B/sleep/per-video, double-tap and seekbar, subtitle load/delay, HLS via generated stream, native HLS loader unit test (mock), AI backend and panel against a mock provider, educational flow, PIN lockout, 3000-item library.
-- NOT tested on a real Android device by me: device scan, PiP, background service, biometric, immersive mode, orientation follow, native HLS loader, update install. Results from the user's phone are the only evidence for these.
-- Not tested: low-memory conditions, low-end phones, large (multi-GB) files, Chromecast, long background sessions.
+- Confirmed by the user's phone Self-test (build 57): device scan, MP4 native playback, portrait video, Back button, PiP, thumbnails, resume, next/previous, Move, Trash, group select, Open with, photos scan/filters/group/move/rename/trash, lock-screen controls, in-app update.
+- Failed or unresolved on the phone: MKV/HEVC native playback (error text needed), Rename (fixed in Patch 59, retest needed), native seek bar touch (fixed in Patch 60, retest needed), one file type that the web engine refuses ("does not start here").
+- Never tested on a phone: DLNA with a real TV, A-B / Marks / Sub+ chips, notification buttons, native subtitle style, Share, pinch zoom, backup restore, low-memory kills, low-end phones, multi-GB files, long background sessions.
 
 ## Remaining Work
-1. Confirm every "native" item above on a real phone and fix what fails.
-2. Confirm the Phase 11 native player on a phone; if it works, consider embedding it behind our own controls instead of a separate screen.
-3. Verify real rename / Move / Open with / Open in another app on a phone.
-4. Deploy the AI function and test with a real provider.
-5. Connect Study Hub and Smart Quiz through the bridge; cloud sync for teacher content.
-6. Test on low-end hardware, large files, low-memory kills.
+1. Phone retests: Rename, MKV/HEVC (send the error dialog text), native seek bar, the file that fails in the web engine.
+2. Phone tests of everything under "Never tested on a phone" above.
+3. Deploy the AI function (Supabase secrets are yours) and test with a real provider.
+4. Real Study Hub / Smart Quiz bridge; cloud sync and teacher-to-student sharing.
+5. Native player: notes, quiz and learning tools; saving photo rotation.
+6. Signed release build, app name/icon/splash polish; low-end and large-file testing.
 
 ## Patch log
 - Phase 1: player gesture layer was blocked by the controls overlay (taps/swipes ignored while controls visible; hidden controls still caught taps). Fixed.
@@ -299,3 +305,30 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 ### Patch 60: native seek bar, web-engine diagnosis
 - Native player: own large seek bar (time, slider, duration) above the system gesture area; Media3's thin bar (disabled for files that report "not seekable", e.g. MKV without cues, and hard to hit at the screen edge) is hidden. Seeking uses player.seekTo, which also works for unseekable MKV (slower).
 - Web engine failing for every device video: cause not yet known. Self-test has "Test: web engine on a device video" (status of the first bytes served by the app, <video> error code, readyState, size, time moved). The "does not start here" screen now shows the same numbers in brackets.
+
+### Patch 61: Photo viewer: pinch zoom, pan, slideshow
+- Pinch to zoom (1x to 6x), drag to pan when zoomed, double-tap 2.5x, swipe for next/previous at 1x, slideshow button (3 s per photo, loops). Web-tested with mouse (double-tap, pan, swipe, slideshow); two-finger pinch not tested on a phone.
+
+### Patch 62: Backup covers photos and YouTube
+- Backup file now also holds favourite photos (matched by album + name + size, since MediaStore ids change after reinstall), hidden photo albums and the YouTube recent list. Restore re-applies favourites after the next photo scan. Not tested on a phone; native subtitle URIs are deliberately not backed up (their file permission is lost on reinstall).
+
+### Patch 63: First-run welcome guide
+- Home shows a "Welcome to HCC Player" card only while the library is empty and it has not been closed: Scan my videos and music (real permission + scan), Photos, YouTube link, Self-test. Closing or using any button hides it for good. Web-tested.
+
+### Patch 64: Background audio notification buttons
+- Notification now has Previous / Play-Pause / Next (MediaStyle). Buttons go service -> plugin event `bgAction` -> player (prev/toggle/next). Pausing keeps the notification (swipeable) instead of removing it; close/ended removes it. Java parse-checked and web build only; needs a phone check (Android 13+ needs notification permission).
+
+### Patch 65: Native player uses the app's subtitle style
+- Subtitle colour, background + opacity, outline, size and bottom position from Settings > Subtitles are passed to NativePlayerActivity (`subStyle`) and applied to Media3's SubtitleView (embedded styles off so the choice wins). Font family is not applied (Media3 uses the system font). Java parse-checked only; if it fails to compile, CI falls back (check log for "Built with the native Media3 player").
+
+### Patch 66: Share (photos and videos)
+- New plugin method `shareMedia` (ACTION_SEND / SEND_MULTIPLE, up to 50 files, one kind at a time) opens the Android share sheet. Buttons: Photos selection bar, Photo viewer, Library selection bar. Hidden on web and for non-device files. Java parse-checked only; this is in the core app (no CI fallback), so check the CI log for "error:".
+
+### Patch 67: Photo viewer rotate (view only)
+- Rotate button in the photo viewer turns the picture 90 degrees on screen; resets when changing photo. It does NOT change the file (saving rotation into the JPEG is not implemented). Build/tsc only, not browser-tested.
+
+### Patch 68: Report refreshed
+- Implemented, Android requirements, Supported formats, Unsupported, Testing and Remaining sections rewritten to match phases 48-67. No code changed.
+
+### Patch 69: Better phone tests
+- Self-test: "web engine on 12 device videos" tests a mix of every extension plus biggest/smallest and prints one line per file (OK/BAD, extension, size, HTTP status, error code, ready state, time), then replays one good file through the Web Audio path the app uses (FX line) to see if that path is what breaks. Checklist is now 32 items (new key hcc.checklist2, old stale marks cleared): added items for phases 56-67.

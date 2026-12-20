@@ -8,6 +8,7 @@ import { leaveSafeMode, useSafeMode, useThumbProgress } from '../lib/mediastore'
 import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
 import { ZipSheet } from '../ui/ZipSheet';
+import { Welcome } from '../ui/Welcome';
 import { useSettings } from '../settings';
 import type { MediaItem } from '../types';
 import { fmtSize, fmtTime } from '../lib/util';
@@ -66,6 +67,7 @@ export default function Home() {
   return (
     <Screen title="HCC Player" noBack>
       <ZipSheet open={zipOpen} onClose={() => setZipOpen(false)} />
+      <Welcome empty={total === 0} />
       {upd && <button onClick={() => nav('/settings/update')} className="mb-3 flex w-full items-center justify-between rounded-xl bg-primary/20 px-3 py-2.5 text-left text-sm"><span>New version available (build {upd.build})</span><span className="text-secondary">Update</span></button>}
       {safeMode && <div className="mb-3 rounded-2xl bg-amber-500/15 px-3 py-2 text-xs text-amber-200">Safe mode: the last start froze, so device scan and thumbnails are paused.<button className="ml-2 rounded-full bg-amber-500/30 px-3 py-1 font-semibold text-white" onClick={() => leaveSafeMode()}>Resume</button></div>}
       {tTotal > 0 && <div className="mb-3 rounded-2xl bg-surface px-3 py-2 text-xs text-muted">Creating video thumbnails… {tDone}/{tTotal}<div className="mt-1.5 h-1 rounded-full bg-surface2"><div className="h-full rounded-full bg-secondary transition-all" style={{ width: `${(tDone / tTotal) * 100}%` }} /></div></div>}

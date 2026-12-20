@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, ExternalLink, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, ExternalLink, Share2, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
@@ -14,7 +14,7 @@ import { hasPin, useSecurity } from '../lib/security';
 import { nav, q, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
-import { mediaStoreAvailable, moveDeviceMedia, openInOtherApp, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
+import { mediaStoreAvailable, moveDeviceMedia, openInOtherApp, renameDeviceMedia, shareFiles, scanDevice, trashDeviceMedia } from '../lib/mediastore';
 import { Capacitor } from '@capacitor/core';
 import { extOf } from '../lib/util';
 import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
@@ -196,6 +196,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
             if (!sec.privateUnlocked) { toast('Unlock the Private tab first'); return nav('/private'); }
             const n = await moveToPrivate(keys, true); toast(`${n} moved to Private (copied into app storage; the original file stays where it was)`, 5000); clear();
           }}><Lock size={20} /></button>
+          {keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
           {keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
           {dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {

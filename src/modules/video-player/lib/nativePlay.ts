@@ -61,7 +61,7 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     const marks = await db.bookmarks.where('key').anyOf(part.map((x) => x.key)).toArray();
     const marksIn = JSON.stringify(marks.map((b) => ({ i: part.findIndex((x) => x.key === b.key), t: Math.floor(b.t), l: b.label || b.kind })).filter((b) => b.i >= 0));
     const subsIn = JSON.stringify(part.flatMap((x, i) => loadSubs(x.key).map((s) => ({ i, uri: s.uri, name: s.name }))));
-    const r = await nativeShell.openNative({ uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn });
+    const r = await nativeShell.openNative({ uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
     for (const mk of r.marks ?? []) {
       const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
       await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });

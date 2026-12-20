@@ -326,6 +326,35 @@ public class NativePlayerActivity extends Activity {
     }
 
 
+    /** Subtitle look from the app settings (size, colours, outline, position). */
+    private void applySubStyle(String json) {
+        try {
+            if (json == null || json.isEmpty() || view.getSubtitleView() == null) return;
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            int fg = android.graphics.Color.parseColor(o.optString("color", "#FFFFFF"));
+            int bgc = android.graphics.Color.parseColor(o.optString("bg", "#000000"));
+            int alpha = (int) Math.round(255 * o.optDouble("bgOpacity", 0.5));
+            int bg = (bgc & 0x00FFFFFF) | (Math.max(0, Math.min(255, alpha)) << 24);
+            boolean outline = o.optBoolean("outline", true);
+            int oc = android.graphics.Color.parseColor(o.optString("outlineColor", "#000000"));
+            androidx.media3.ui.CaptionStyleCompat st = new androidx.media3.ui.CaptionStyleCompat(
+                fg, bg, android.graphics.Color.TRANSPARENT,
+                outline ? androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE : androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE,
+                oc, null);
+            androidx.media3.ui.SubtitleView sv = view.getSubtitleView();
+            sv.setApplyEmbeddedStyles(false);
+            sv.setApplyEmbeddedFontSizes(false);
+            sv.setStyle(st);
+            // web size is in px (default 22); map to a fraction of the player height
+            float frac = (float) (o.optDouble("size", 22) / 22.0 * 0.0533);
+            sv.setFractionalTextSize(Math.max(0.03f, Math.min(0.12f, frac)));
+            float bottom = (float) (o.optDouble("bottom", 12) / 100.0);
+            sv.setBottomPaddingFraction(Math.max(0.02f, Math.min(0.4f, bottom)));
+        } catch (Exception e) {
+            // bad style: keep Media3 defaults
+        }
+    }
+
     /* ---- A-B repeat, bookmarks and external subtitles (same ideas as the web player) ---- */
     private TextView abChip;
     private int abState = 0;
@@ -675,6 +704,7 @@ public class NativePlayerActivity extends Activity {
             .setMediaSourceFactory(new DefaultMediaSourceFactory(ds))
             .build();
         view.setPlayer(player);
+        applySubStyle(in.getStringExtra("subStyle"));
         startSession();
         player.addListener(new Player.Listener() {
             @Override

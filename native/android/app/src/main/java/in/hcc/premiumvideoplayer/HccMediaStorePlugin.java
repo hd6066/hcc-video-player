@@ -196,6 +196,14 @@ public class HccMediaStorePlugin extends Plugin {
         }
     }
 
+    static void dispatchBgAction(String name) {
+        if (inst != null) {
+            JSObject o = new JSObject();
+            o.put("action", name);
+            inst.notifyListeners("bgAction", o);
+        }
+    }
+
     static void dispatchPip(boolean active) {
         if (inst != null) {
             JSObject o = new JSObject();
@@ -481,6 +489,37 @@ public class HccMediaStorePlugin extends Plugin {
         }
     }
 
+    /** Share one or more scanned files through the Android share sheet (WhatsApp, Drive, Bluetooth ...). */
+    @PluginMethod
+    public void shareMedia(PluginCall call) {
+        try {
+            String k = call.getString("kind", "image");
+            JSArray ids = call.getArray("ids");
+            if (ids == null || ids.length() == 0) { call.reject("nothing selected"); return; }
+            java.util.ArrayList<Uri> us = new java.util.ArrayList<>();
+            for (int n = 0; n < ids.length() && n < 50; n++) {
+                us.add(ContentUris.withAppendedId(baseFor(k), ids.getLong(n)));
+            }
+            String mime = "audio".equals(k) ? "audio/*" : "image".equals(k) ? "image/*" : "video/*";
+            Intent i;
+            if (us.size() == 1) {
+                i = new Intent(Intent.ACTION_SEND);
+                i.putExtra(Intent.EXTRA_STREAM, us.get(0));
+            } else {
+                i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, us);
+            }
+            i.setType(mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent ch = Intent.createChooser(i, "Share");
+            ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(ch);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not share: " + e.getMessage());
+        }
+    }
+
     /** Returns (once) the file another app asked us to open. */
     @PluginMethod
     public void takeOpenIntent(PluginCall call) {
@@ -522,6 +561,7 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("decoder", call.getString("decoder", "auto"));
             i.putExtra("marksIn", call.getString("marksIn", ""));
             i.putExtra("subsIn", call.getString("subsIn", ""));
+            i.putExtra("subStyle", call.getString("subStyle", ""));
             JSArray qa = call.getArray("queue");
             if (qa != null && qa.length() > 0) {
                 int n = qa.length();
@@ -882,6 +922,7 @@ public class HccMediaStorePlugin extends Plugin {
         try {
             Intent i = new Intent(getContext(), HccPlaybackService.class);
             i.putExtra("title", call.getString("title", "Playing"));
+            i.putExtra("playing", call.getBoolean("playing", true));
             if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i);
             else getContext().startService(i);
             call.resolve();

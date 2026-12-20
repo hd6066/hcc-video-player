@@ -27,8 +27,9 @@ interface Plugin {
   nativePlayerAvailable(): Promise<{ ok: boolean }>;
   decoderSupport(o: { mimes: string[] }): Promise<Record<string, { ok: boolean; hw: boolean }>>;
   openExternal(o: { kind: string; id: number }): Promise<void>;
+  shareMedia(o: { kind: string; ids: number[] }): Promise<void>;
   takeOpenIntent(): Promise<{ uri?: string; name?: string; mime?: string }>;
-  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string; marksIn?: string; subsIn?: string }): Promise<{ marks?: { i: number; ms: number }[]; subs?: { i: number; uri: string; name: string }[]; positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
+  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string; marksIn?: string; subsIn?: string; subStyle?: string }): Promise<{ marks?: { i: number; ms: number }[]; subs?: { i: number; uri: string; name: string }[]; positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
   getVolume(): Promise<{ value: number }>;
   setVolume(o: { value: number }): Promise<void>;
   getBrightness(): Promise<{ value: number }>;
@@ -43,8 +44,9 @@ interface Plugin {
   pipSupported(): Promise<{ ok: boolean }>;
   setAutoPip(o: { enabled: boolean; w: number; h: number; playing?: boolean }): Promise<void>;
   enterPip(o: { w: number; h: number }): Promise<void>;
-  startBackground(o: { title: string }): Promise<void>;
+  startBackground(o: { title: string; playing?: boolean }): Promise<void>;
   stopBackground(): Promise<void>;
+  addListener(ev: 'bgAction', cb: (e: { action: string }) => void): Promise<{ remove(): Promise<void> }>;
   addListener(ev: 'pip', cb: (e: { active: boolean }) => void): Promise<{ remove(): Promise<void> }>;
   addListener(ev: 'updateProgress', cb: (e: { done: number; total: number }) => void): Promise<{ remove(): Promise<void> }>;
 }
@@ -237,4 +239,14 @@ export async function openInOtherApp(key: string): Promise<void> {
   const [, kind, id] = key.split(':');
   if (key.startsWith('ms:') && id) await P.openExternal({ kind, id: Number(id) });
   else throw new Error('Only files found by the device scan can be opened in another app.');
+}
+
+/** Share phone-scanned files (up to 50) with other apps. */
+export async function shareFiles(keys: string[]): Promise<void> {
+  const by: Record<string, number[]> = {};
+  for (const k of keys) { const [pre, kind, id] = k.split(':'); if (pre === 'ms' && id) (by[kind] ||= []).push(Number(id)); }
+  const kinds = Object.keys(by);
+  if (!kinds.length) throw new Error('Only files found by the device scan can be shared.');
+  if (kinds.length > 1) throw new Error('Select one kind of file (all photos, or all videos) to share.');
+  await P.shareMedia({ kind: kinds[0], ids: by[kinds[0]] });
 }

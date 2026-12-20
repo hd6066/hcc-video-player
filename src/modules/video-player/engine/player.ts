@@ -1,6 +1,6 @@
 import { recordHistory } from '../lib/history';
 import { getHccBridge } from '../integration/hccBridge';
-import { startBackground, stopBackground } from '../lib/nativePip';
+import { startBackground, stopBackground, onBackgroundAction } from '../lib/nativePip';
 import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
 import { useSyncExternalStore } from 'react';
 import { db } from '../db';
@@ -95,10 +95,15 @@ class Player {
     cancelAnimationFrame(this.abRaf);
   }
 
+  private bgSub = false;
   private bind(v: HTMLVideoElement) {
+    if (!this.bgSub) {
+      this.bgSub = true;
+      onBackgroundAction((a) => { if (a === 'toggle') this.toggle(); else if (a === 'next') this.next(); else if (a === 'prev') this.prev(); });
+    }
     const s = () => this.state;
     v.addEventListener('play', () => { this.set({ playing: true, ended: false }); this.fx?.resume(); if (getSettings().playback.backgroundAudio && this.state.item) startBackground(this.state.item.name); });
-    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); stopBackground(); });
+    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); if (getSettings().playback.backgroundAudio && this.state.item && !this.video.ended) startBackground(this.state.item.name, false); else stopBackground(); });
     v.addEventListener('waiting', () => this.set({ buffering: true }));
     v.addEventListener('playing', () => { this.set({ buffering: false, error: null }); this.retries = 0; this.measureFps(); this.abLoop(); });
     v.addEventListener('canplay', () => this.set({ buffering: false }));

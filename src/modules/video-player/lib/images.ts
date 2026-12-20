@@ -28,6 +28,7 @@ export function scanImages(interactive: boolean): Promise<ImgScan | null> {
         return { key: keys[n], name: i.name, ext: extOf(i.name), size: i.size, width: i.width, height: i.height, lastModified: i.modified, addedAt: i.added, folder: i.folder || 'Pictures', mime: i.mime, url: imgUrl(i.id), thumb: imgThumb(i.id), favorite: old[n]?.favorite ?? 0 };
       });
       await db.images.bulkPut(rows);
+      await applyPendingFavs();
       const live = new Set(keys);
       const stale = ((await db.images.toCollection().primaryKeys()) as string[]).filter((k) => !live.has(k));
       if (stale.length && items.length) await db.images.bulkDelete(stale);
@@ -56,6 +57,19 @@ export async function renameImage(key: string, name: string): Promise<string> {
 export const openImageExternal = (key: string) => nativeShell.openExternal({ kind: 'image', id: imgId(key) });
 
 export const HIDDEN_KEY = 'hcc.img.hidden';
+export const PENDING_FAVS_KEY = 'hcc.img.pendingFavs';
+/** Favourites restored from a backup are matched to photos by album + name + size; kept until the photos are scanned. */
+export async function applyPendingFavs(): Promise<void> {
+  let list: { folder: string; name: string; size: number }[] = [];
+  try { list = JSON.parse(localStorage.getItem(PENDING_FAVS_KEY) ?? '[]'); } catch { return; }
+  if (!list.length) return;
+  const rows = await db.images.toArray();
+  if (!rows.length) return;
+  const want = new Set(list.map((f) => `${f.folder}|${f.name}|${f.size}`));
+  const hit = rows.filter((r) => want.has(`${r.folder}|${r.name}|${r.size}`)).map((r) => r.key);
+  if (hit.length) await db.images.where('key').anyOf(hit).modify({ favorite: 1 });
+  try { localStorage.removeItem(PENDING_FAVS_KEY); } catch { /* storage unavailable */ }
+}
 export const hiddenAlbums = (): string[] => { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]'); } catch { return []; } };
 export const setHiddenAlbums = (a: string[]) => { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(a)); } catch { /* storage unavailable */ } };
 

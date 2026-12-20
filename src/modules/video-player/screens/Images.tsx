@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink } from 'lucide-react';
+import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Pause, Play, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink, Share2, RotateCw } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
 import { useBackGuard, useKept, useRoute } from '../lib/router';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
+import { shareFiles } from '../lib/mediastore';
 import { HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
 import type { ImageItem } from '../types';
 
@@ -179,6 +180,7 @@ export function Images() {
             [<FolderInput size={18} />, 'Move', () => setSheet('move'), native],
             [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && selKeys.length === 1],
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
+            [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, 'Trash', doTrash, native],
           ].filter((x) => x[3]).map((x, n) => <button key={n} onClick={x[2] as () => void} className="flex min-w-16 shrink-0 flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] active:bg-white/10">{x[0] as React.ReactNode}{x[1] as string}</button>)}
@@ -236,34 +238,66 @@ function RenameImage({ open, onClose, item, onDone }: { open: boolean; onClose: 
 function Viewer({ list, start, onClose }: { list: ImageItem[]; start: number; onClose: () => void }) {
   const [i, setI] = useState(start);
   const [zoom, setZoom] = useState(1);
+  const [rot, setRot] = useState(0);
   const [info, setInfo] = useState(false);
   const [chrome, setChrome] = useState(true);
-  const x0 = useRef<number | null>(null);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [show, setShow] = useState(false);
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const gest = useRef({ d0: 0, z0: 1, moved: 0, sx: 0, sy: 0, px: 0, py: 0 });
   const last = useRef(0);
   const native = Capacitor.isNativePlatform();
   useBackGuard(true, onClose);
   const cur = list[Math.min(i, list.length - 1)];
-  const go = (d: number) => { setZoom(1); setI((v) => Math.max(0, Math.min(list.length - 1, v + d))); };
+  const go = (d: number) => { setRot(0); setZoom(1); setPan({ x: 0, y: 0 }); setI((v) => Math.max(0, Math.min(list.length - 1, v + d))); };
   useEffect(() => { if (i >= list.length) setI(Math.max(0, list.length - 1)); if (!list.length) onClose(); }, [list.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!show) return;
+    const t = setInterval(() => { setZoom(1); setPan({ x: 0, y: 0 }); setRot(0); setI((v) => (v >= list.length - 1 ? 0 : v + 1)); }, 3000);
+    return () => clearInterval(t);
+  }, [show, list.length]);
+  const dist = () => { const [a, b] = [...ptrs.current.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const down = (e: React.PointerEvent) => {
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gest.current;
+    if (ptrs.current.size === 1) { g.moved = 0; g.sx = e.clientX; g.sy = e.clientY; g.px = pan.x; g.py = pan.y; }
+    if (ptrs.current.size === 2) { g.d0 = dist(); g.z0 = zoom; g.moved = 99; }
+  };
+  const move = (e: React.PointerEvent) => {
+    if (!ptrs.current.has(e.pointerId)) return;
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gest.current;
+    if (ptrs.current.size === 2) { if (g.d0 > 0) setZoom(Math.max(1, Math.min(6, g.z0 * dist() / g.d0))); return; }
+    g.moved = Math.max(g.moved, Math.hypot(e.clientX - g.sx, e.clientY - g.sy));
+    if (zoom > 1) setPan({ x: g.px + e.clientX - g.sx, y: g.py + e.clientY - g.sy });
+  };
+  const up = (e: React.PointerEvent) => {
+    const had = ptrs.current.delete(e.pointerId);
+    const g = gest.current;
+    if (!had || ptrs.current.size > 0) return;
+    if (zoom < 1.05) { setZoom(1); setPan({ x: 0, y: 0 }); }
+    if (g.moved === 99) return;
+    const dx = e.clientX - g.sx;
+    if (zoom === 1 && Math.abs(dx) > 60) return go(dx < 0 ? 1 : -1);
+    if (g.moved < 8) { const now = Date.now(); if (now - last.current < 300) { setZoom((z) => (z === 1 ? 2.5 : 1)); setPan({ x: 0, y: 0 }); } else setChrome((c) => !c); last.current = now; }
+  };
   if (!cur) return null;
   return (
     <div className="fixed inset-0 z-[95] flex flex-col bg-black" role="dialog" aria-label="Photo viewer">
       <div className={`absolute inset-x-0 top-0 z-10 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent p-3 transition-opacity ${chrome ? '' : 'pointer-events-none opacity-0'}`}>
         <button aria-label="Close viewer" onClick={onClose} className="rounded-full bg-black/40 p-2"><X size={18} /></button>
         <div className="min-w-0 flex-1 truncate text-sm">{cur.name}<span className="ml-2 text-xs text-white/60">{i + 1}/{list.length}</span></div>
+        {list.length > 1 && <button aria-label={show ? 'Stop slideshow' : 'Start slideshow'} onClick={() => { setShow((v) => !v); setChrome(false); }} className="rounded-full bg-black/40 p-2">{show ? <Pause size={18} /> : <Play size={18} />}</button>}
         <button aria-label="Favorite" onClick={() => db.images.update(cur.key, { favorite: cur.favorite ? 0 : 1 })} className="rounded-full bg-black/40 p-2"><Heart size={18} className={cur.favorite ? 'fill-red-400 text-red-400' : ''} /></button>
         <button aria-label="Photo info" onClick={() => setInfo(true)} className="rounded-full bg-black/40 p-2"><Info size={18} /></button>
+        <button aria-label="Rotate (view only)" onClick={() => setRot((r) => (r + 90) % 360)} className="rounded-full bg-black/40 p-2"><RotateCw size={18} /></button>
+        {native && <button aria-label="Share" onClick={() => void shareFiles([cur.key]).catch((e) => toast((e as Error).message))} className="rounded-full bg-black/40 p-2"><Share2 size={18} /></button>}
         {native && <button aria-label="Open with" onClick={() => void openImageExternal(cur.key).catch((e) => toast((e as Error).message))} className="rounded-full bg-black/40 p-2"><ExternalLink size={18} /></button>}
         {native && <button aria-label="Trash" onClick={async () => { if (!confirm('Move this photo to the Trash? Android will ask you to confirm.')) return; try { if (await trashImages([cur.key])) toast('Moved to Trash'); } catch (e) { toast((e as Error).message); } }} className="rounded-full bg-black/40 p-2"><Trash2 size={18} className="text-red-400" /></button>}
       </div>
-      <div className="flex flex-1 items-center justify-center overflow-hidden"
-        onPointerDown={(e) => { x0.current = e.clientX; }}
-        onPointerUp={(e) => {
-          const dx = e.clientX - (x0.current ?? e.clientX); x0.current = null;
-          if (zoom === 1 && Math.abs(dx) > 60) return go(dx < 0 ? 1 : -1);
-          if (Math.abs(dx) < 8) { const now = Date.now(); if (now - last.current < 300) setZoom((z) => (z === 1 ? 2.5 : 1)); else setChrome((c) => !c); last.current = now; }
-        }}>
-        <img key={cur.key} src={cur.url} alt={cur.name} draggable={false} className="max-h-full max-w-full select-none object-contain transition-transform" style={{ transform: `scale(${zoom})` }} />
+      <div className="flex flex-1 touch-none items-center justify-center overflow-hidden" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        <img key={cur.key} src={cur.url} alt={cur.name} draggable={false} className="max-h-full max-w-full select-none object-contain" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rot}deg)`, transition: 'transform .2s' }} />
       </div>
       {list.length > 1 && chrome && <>
         <button aria-label="Previous photo" onClick={() => go(-1)} disabled={i === 0} className="absolute left-2 top-1/2 rounded-full bg-black/40 p-2 disabled:opacity-30"><ChevronLeft /></button>

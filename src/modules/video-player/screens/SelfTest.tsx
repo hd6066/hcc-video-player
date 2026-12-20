@@ -75,35 +75,56 @@ const CHECKS = [
   'Resume continues from the last position', 'Next / previous in the native player', 'Rename a file on the phone', 'Move a file to another folder',
   'Trash a file (system dialog)', 'Select a Group (Folder) in the video library', 'Open with HCC Player from another app', 'Photos: scan, filters, group by',
   'Photos: move / rename / trash', 'DLNA: TV button finds my TV', 'Lock-screen controls while playing', 'Update screen finds the newest build',
+  'Native player: seek bar can be dragged (MKV)', 'Native player: A-B chip loops a section', 'Native player: Marks chip saves a bookmark', 'Native player: Sub+ loads a .srt',
+  'Native player: subtitle colour/size follow Settings', 'Notification: Pause / Next / Previous buttons work', 'Share: photos open the share sheet', 'Share: videos open the share sheet',
+  'Photo viewer: pinch zoom and pan', 'Photo viewer: slideshow and rotate', 'Backup then Restore keeps favourite photos', 'YouTube link plays in the app',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
-const CK = 'hcc.checklist';
+const CK = 'hcc.checklist2';
 function loadMarks(): Record<string, Mark> { try { return JSON.parse(localStorage.getItem(CK) ?? '{}'); } catch { return {}; } }
 
-/** Plays the first device video in a plain <video> and reports exactly what the WebView does (status of the first bytes, error code, size, time moved). */
-async function webDeviceTest(): Promise<string> {
-  const vids = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video').limit(1).toArray();
-  const m = vids[0];
-  if (!m) throw new Error('no device videos in the library yet (run a device scan first)');
+/** Plays ONE device video in a plain <video> and reports what the WebView does. */
+async function webOne(m: { key: string; name: string; ext: string; size?: number }, fx = false): Promise<{ ok: boolean; line: string }> {
   const id = m.key.split(':')[2];
   const url = `/_hcc_media_/video/${id}`;
   let fetched = '';
   try {
     const r = await fetch(url, { headers: { Range: 'bytes=0-99' } });
     const b = await r.arrayBuffer();
-    fetched = `first bytes: HTTP ${r.status}, ${b.byteLength} bytes, ${r.headers.get('content-type') ?? 'no type'}`;
-  } catch (e) { fetched = `first bytes FAILED: ${(e as Error).message}`; }
+    fetched = `HTTP ${r.status}/${b.byteLength}B`;
+  } catch (e) { fetched = `fetch FAILED ${(e as Error).message}`; }
   const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
-  const res = await new Promise<string>((done) => {
-    const fin = (why: string) => { const out = `${why}: error=${v.error ? `${v.error.code} ${v.error.message}` : 'none'}, ready=${v.readyState}, net=${v.networkState}, size=${v.videoWidth}x${v.videoHeight}, time=${v.currentTime.toFixed(2)}s`; v.pause(); v.removeAttribute('src'); v.load(); done(out); };
-    v.onerror = () => fin('web engine error');
-    v.onplaying = () => setTimeout(() => fin(v.currentTime > 0.3 && v.videoWidth ? 'web engine PLAYS' : 'started but did not move'), 2500);
-    void v.play().catch((e) => fin(`play() rejected (${(e as Error).name})`));
-    setTimeout(() => fin('no start within 8 s'), 8000);
+  v.muted = !fx; v.playsInline = true; v.preload = 'auto';
+  let ctx: AudioContext | null = null;
+  if (fx) { try { ctx = new AudioContext(); const src = ctx.createMediaElementSource(v); const g = ctx.createGain(); src.connect(g); g.connect(ctx.destination); await ctx.resume().catch(() => 0); } catch { /* no Web Audio */ } v.defaultPlaybackRate = 1; v.playbackRate = 1; }
+  v.src = url;
+  const res = await new Promise<{ ok: boolean; t: string }>((done) => {
+    const fin = (ok: boolean, why: string) => { const out = `${why} err=${v.error ? v.error.code : '-'} ready=${v.readyState} ${v.videoWidth}x${v.videoHeight} t=${v.currentTime.toFixed(1)}`; v.pause(); v.removeAttribute('src'); v.load(); void ctx?.close().catch(() => 0); done({ ok, t: out }); };
+    v.onerror = () => fin(false, 'ERROR');
+    v.onplaying = () => setTimeout(() => fin(v.currentTime > 0.3 && !!v.videoWidth, v.currentTime > 0.3 && v.videoWidth ? 'PLAYS' : 'STUCK'), 2000);
+    void v.play().catch((e) => fin(false, `REJECTED ${(e as Error).name}`));
+    setTimeout(() => fin(false, 'NO START 6s'), 6000);
   });
-  if (!/PLAYS/.test(res)) throw new Error(`"${m.name}" (${m.ext}) ${fetched}; ${res}`);
-  return `"${m.name}" ${fetched}; ${res}`;
+  const mb = m.size ? `${Math.round(m.size / 1e6)}MB` : '?';
+  return { ok: res.ok, line: `${fx ? 'FX ' : ''}${res.ok ? 'OK ' : 'BAD'} ${m.name} [.${m.ext} ${mb}] ${fetched} ${res.t}` };
+}
+
+/** Tests up to 12 device videos (a mix of every extension, biggest and smallest) so we can see WHICH files the web engine cannot play. */
+async function webDeviceTest(): Promise<string> {
+  const all = await db.media.where('source').equals('mediastore').filter((m) => m.kind === 'video').toArray();
+  if (!all.length) throw new Error('no device videos in the library yet (run a device scan first)');
+  const pick: typeof all = [];
+  const seen = new Set<string>();
+  const bySize = [...all].sort((a, b) => (a.size ?? 0) - (b.size ?? 0));
+  for (const m of all) { if (!seen.has(m.ext) && pick.length < 8) { seen.add(m.ext); pick.push(m); } }
+  for (const m of [bySize[0], bySize[bySize.length - 1], ...all.slice(0, 4)]) if (m && !pick.includes(m) && pick.length < 12) pick.push(m);
+  const lines: string[] = []; let bad = 0;
+  for (const m of pick) { const r = await webOne(m); lines.push(r.line); if (!r.ok) bad++; }
+  const good = pick.find((_, i) => lines[i].startsWith('OK'));
+  if (good) { const r = await webOne(good, true); lines.push(r.line + '  <- same file through the Web Audio path the app uses'); if (!r.ok) bad++; }
+  const text = `${pick.length} files tested, ${bad} bad:\n` + lines.join('\n');
+  if (bad) throw new Error(text);
+  return text;
 }
 
 export function SelfTest() {
@@ -127,7 +148,7 @@ export function SelfTest() {
   const tests: [string, () => Promise<string>][] = [
     ['Test: video playback pipeline', playbackTest],
     ['Test: video thumbnails', thumbProbe],
-    ['Test: web engine on a device video', webDeviceTest],
+    ['Test: web engine on 12 device videos (finds the bad file)', webDeviceTest],
     ['Test: background service (3 s)', async () => { await nativeShell.startBackground({ title: 'HCC self-test' }); await sleep(3000); await nativeShell.stopBackground(); return 'started & stopped; a notification should have appeared'; }],
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],
