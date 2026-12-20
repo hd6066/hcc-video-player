@@ -32,3 +32,4 @@ input[type='range'] { accent-color: rgb(var(--c-secondary)); }
 .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
 .skeleton { background: linear-gradient(100deg, rgb(var(--c-surface)) 30%, rgb(var(--c-surface2)) 50%, rgb(var(--c-surface)) 70%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+

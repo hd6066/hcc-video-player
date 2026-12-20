@@ -1,13 +1,13 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Bookmark as BookmarkIcon, Folder, Folders, ListMusic, NotebookPen, Search as SearchIcon, Film } from 'lucide-react';
+import { Bookmark as BookmarkIcon, Folder, Folders, ListMusic, NotebookPen, Search as SearchIcon, Film, Image as ImageIcon } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { openMedia } from '../ui/MediaViews';
 import { player } from '../engine/player';
 import { nav, q, useKept } from '../lib/router';
 import { fmtSize, fmtTime } from '../lib/util';
-import type { MediaItem } from '../types';
+import type { ImageItem, MediaItem } from '../types';
 
 const has = (s: string | undefined, t: string[]) => { const l = (s ?? '').toLowerCase(); return t.every((w) => l.includes(w)); };
 
@@ -20,6 +20,7 @@ export function GlobalSearch() {
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
   const cols = useLiveQuery(() => db.collections.toArray(), [], []);
   const marks = useLiveQuery(() => db.bookmarks.toArray(), [], []);
+  const imgs = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
   const notes = useLiveQuery(() => db.notes.toArray(), [], []);
   const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const r = useMemo(() => {
@@ -28,13 +29,14 @@ export function GlobalSearch() {
     const folderMap = new Map<string, number>();
     for (const m of media) if (has(m.folder, terms)) folderMap.set(m.folder, (folderMap.get(m.folder) ?? 0) + 1);
     return {
+      photos: imgs.filter((i) => has(i.name, terms) || has(i.folder, terms)),
       files, folders: [...folderMap],
       lists: lists.filter((l) => has(l.name, terms)), cols: cols.filter((c) => has(c.name, terms)),
       marks: marks.filter((b) => byKey.has(b.key) && (has(b.label, terms) || has(b.text, terms))),
       notes: notes.filter((n) => byKey.has(n.key) && has(n.text, terms)),
     };
-  }, [terms, media, lists, cols, marks, notes, byKey]);
-  const total = r ? r.files.length + r.folders.length + r.lists.length + r.cols.length + r.marks.length + r.notes.length : 0;
+  }, [terms, media, imgs, lists, cols, marks, notes, byKey]);
+  const total = r ? r.files.length + r.photos.length + r.folders.length + r.lists.length + r.cols.length + r.marks.length + r.notes.length : 0;
   const jump = (key: string, t: number | null) => { void player.open(key, { queue: [key], startAt: t ?? undefined, mode: 'full' }); nav('/play'); };
   const H = ({ icon, t, n }: { icon: React.ReactNode; t: string; n: number }) => <div className="mb-1.5 mt-4 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted">{icon}{t}<span className="ml-auto">{n}</span></div>;
   const Row = ({ children, on }: { children: React.ReactNode; on: () => void }) => <button onClick={on} className="mb-1.5 flex w-full items-center gap-2 rounded-2xl bg-surface p-3 text-left text-sm active:bg-surface2">{children}</button>;
@@ -47,6 +49,9 @@ export function GlobalSearch() {
         {r.files.length > 0 && <><H icon={<Film size={13} />} t="Files" n={r.files.length} />
           {r.files.slice(0, 40).map((m) => <Row key={m.key} on={() => openMedia(m, r.files.map((f) => f.key))}><span className="min-w-0 flex-1"><span className="block truncate">{m.name}</span><span className="block truncate text-[11px] text-muted">{m.folder} · {fmtSize(m.size)}</span></span><span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : ''}</span></Row>)}
           {r.files.length > 40 && <p className="px-1 text-xs text-muted">Showing 40 of {r.files.length}. Add more words to narrow down.</p>}</>}
+        {r.photos.length > 0 && <><H icon={<ImageIcon size={13} />} t="Photos" n={r.photos.length} />
+          <div className="mb-1.5 grid grid-cols-4 gap-1">{r.photos.slice(0, 8).map((i) => <img key={i.key} src={i.thumb} alt={i.name} loading="lazy" className="aspect-square w-full rounded-lg object-cover" />)}</div>
+          <Row on={() => nav(`/images?q=${q(text)}`)}><span className="flex-1">Open {r.photos.length} matching photos</span></Row></>}
         {r.folders.length > 0 && <><H icon={<Folder size={13} />} t="Folders" n={r.folders.length} />
           {r.folders.slice(0, 20).map(([f, n]) => <Row key={f} on={() => nav(`/videos?f=${q(f)}`)}><span className="min-w-0 flex-1 truncate">{f}</span><span className="text-xs text-muted">{n} files</span></Row>)}</>}
         {r.cols.length > 0 && <><H icon={<Folders size={13} />} t="Collections" n={r.cols.length} />

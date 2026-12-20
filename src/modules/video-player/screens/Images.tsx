@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
-import { useBackGuard, useKept } from '../lib/router';
+import { useBackGuard, useKept, useRoute } from '../lib/router';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
@@ -57,6 +57,8 @@ export function Images() {
   const [showHidden, setShowHidden] = useState(false);
   const [hidden, setHidden] = useState<string[]>(hiddenAlbums);
   const native = Capacitor.isNativePlatform();
+  const fromSearch = useRoute().query.get('q');
+  useEffect(() => { if (fromSearch) { setText(fromSearch); setFilter('all'); setOpenG(''); } }, [fromSearch]); // eslint-disable-line react-hooks/exhaustive-deps
   const selecting = pick || sel.size > 0 || selGroups.size > 0;
   const clear = () => { setSel(new Set()); setSelAlbums(new Set()); setPick(false); };
   useBackGuard(selecting && viewer === null && !sheet, clear);
