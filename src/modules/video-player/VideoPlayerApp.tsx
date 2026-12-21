@@ -22,7 +22,8 @@ import { setBackgroundGate } from './lib/mediastore';
 import { initBackButton } from './lib/backButton';
 import { initOpenWith } from './lib/openWith';
 import { clearThumbCache } from './lib/files';
-import { getSettings } from './settings';
+import { getSettings, patchSettings } from './settings';
+import { Capacitor } from '@capacitor/core';
 import { toast } from './lib/toast';
 import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
 import { useSecurity, lockPrivate } from './lib/security';
@@ -104,6 +105,17 @@ export function VideoPlayerApp() {
 
   useEffect(() => initBackButton(), []);
   useEffect(() => initOpenWith(), []);
+  // One-time: older installs kept the "HCC web player" engine, which cannot play MKV/TS in the phone's WebView. Switch to the native player once; the user can change it back in Settings > Decoder.
+  useEffect(() => {
+    void (async () => {
+      try {
+        if (!Capacitor.isNativePlatform() || localStorage.getItem('hcc.engine.mig1')) return;
+        if (!(await nativePlayerAvailable())) return;
+        localStorage.setItem('hcc.engine.mig1', '1');
+        if (getSettings().playback.engine !== 'native') { patchSettings({ playback: { engine: 'native', nativeFallback: true } }); toast('Player engine set to Native (plays MKV, HEVC, TS). Change it in Settings > Decoder.', 5000); }
+      } catch { /* ignore */ }
+    })();
+  }, []);
   useEffect(() => { setBackgroundGate(() => !document.hidden && !player.state.playing); }, []);
 
   useEffect(() => {

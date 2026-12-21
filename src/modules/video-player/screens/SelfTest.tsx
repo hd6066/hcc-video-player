@@ -65,6 +65,7 @@ async function runAll(set: (r: R[]) => void) {
   try { const e = await navigator.storage.estimate(); add('Storage', 'info', `${Math.round((e.usage ?? 0) / 1e6)} MB used of ${Math.round((e.quota ?? 0) / 1e6)} MB`); } catch { add('Storage', 'na'); }
   try { add('Database', 'info', `media ${await db.media.count()} · history ${await db.history.count()} · playlists ${await db.playlists.count()}`); } catch (e) { add('Database', 'fail', String(e)); }
   const s = getSettings();
+  if (Capacitor.isNativePlatform() && s.playback.engine !== 'native') add('Player engine setting', 'fail', `engine is "${s.playback.engine}": MKV/TS will not play. Settings > Decoder > Video player engine > native`);
   add('Settings flags', 'info', `engine ${s.playback.engine} · decoder ${s.playback.decoder} · autoPip ${s.playback.autoPip} · nativeFallback ${s.playback.nativeFallback} · biometric ${s.security.biometric}`);
   return out;
 }

@@ -344,3 +344,6 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 73: Self-test wording
 - From the user's build-59 report: "Biometric", "Codec: MPEG-TS" and "Web: Media Session" showed FAIL although they are expected on this phone (no fingerprint set up, WebView limits). They now show n/a with the reason. The settings-flags row also prints engine and decoder.
+
+### Patch 74: Why the web player failed (from the build-60 phone report)
+- Phone report: web engine plays MP4 (4 of 4 OK, also through the Web Audio path) but MKV (100 MB and 3.5 GB: never starts), TS (error 4) and an audio-only WebM (no picture) do not. That is the WebView's format limit, not a bug in the player. The report also showed the saved setting `engine web`, so MKV/TS went to the web engine. Fix: one-time migration on Android (flag hcc.engine.mig1) sets engine to native and nativeFallback on, with a toast; Self-test now fails loudly if the engine is not native. Not confirmed on the phone yet.
