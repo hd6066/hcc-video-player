@@ -6,6 +6,7 @@ import { decryptText } from './crypto';
 import { nativeShell } from './mediastore';
 import { toast } from './toast';
 import type { MediaItem } from '../types';
+import { todayStr } from './util';
 
 /** Containers the Android WebView often cannot play but Media3/ExoPlayer can. (AVI and WMV are not supported by ExoPlayer either.) */
 export const NATIVE_EXT = new Set(['mkv', 'mka', 'ts', 'm2ts', 'mts', 'flv', 'mpg', 'mpeg', 'vob']);
@@ -61,7 +62,32 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     const marks = await db.bookmarks.where('key').anyOf(part.map((x) => x.key)).toArray();
     const marksIn = JSON.stringify(marks.map((b) => ({ i: part.findIndex((x) => x.key === b.key), t: Math.floor(b.t), l: b.label || b.kind })).filter((b) => b.i >= 0));
     const subsIn = JSON.stringify(part.flatMap((x, i) => loadSubs(x.key).map((s) => ({ i, uri: s.uri, name: s.name }))));
-    const r = await nativeShell.openNative({ uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
+    const sk = await db.skips.bulkGet(part.map((x) => x.key));
+    const skipsIn = JSON.stringify(sk.map((r, i) => {
+      if (!r) return null;
+      const hasIntro = r.introS != null && r.introE != null && r.introE > r.introS;
+      if (!hasIntro && r.outroS == null) return null;
+      return { i, s: hasIntro ? r.introS : -1, e: hasIntro ? r.introE : -1, o: r.outroS ?? -1 };
+    }).filter(Boolean));
+    const S = getSettings();
+    const keys = part.map((x) => x.key);
+    const idxOf = (k: string | null) => (k == null ? -1 : keys.indexOf(k));
+    const edu = S.edu.enabled;
+    const [notes, formulas, quizzes, pv] = await Promise.all([
+      db.notes.where('key').anyOf(keys).toArray(), db.formulas.toArray(), edu ? db.quizzes.where('key').anyOf(keys).toArray() : Promise.resolve([]), S.playback.perVideo ? db.perVideo.bulkGet(keys) : Promise.resolve([]),
+    ]);
+    const abRows = keys.map((k, i) => { try { const v = JSON.parse(localStorage.getItem(`hcc.nab.${k}`) ?? 'null'); return v && v.b > v.a ? { i, a: v.a, b: v.b } : null; } catch { return null; } }).filter(Boolean);
+    const studyIn = JSON.stringify({
+      gest: S.gestures, popQuiz: edu && S.edu.popQuizzes,
+      notes: notes.map((x) => ({ i: idxOf(x.key), t: x.t == null ? -1 : Math.floor(x.t), text: x.text })).filter((x) => x.i >= 0),
+      formulas: formulas.filter((f) => f.key == null || keys.includes(f.key)).map((f) => ({ i: idxOf(f.key), title: f.title, body: f.body })),
+      quiz: quizzes.map((q) => ({ id: q.id, i: idxOf(q.key), t: q.t, question: q.question, options: q.options, answer: q.answer, explain: q.explain ?? '' })).filter((q) => q.i >= 0),
+      speed: (pv as (import('../types').PerVideo | undefined)[]).map((p, i) => (p && p.speed ? { i, v: p.speed } : null)).filter(Boolean),
+      ab: abRows,
+    });
+    const t0 = Date.now();
+    const pbs = getSettings().playback;
+    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
     for (const mk of r.marks ?? []) {
       const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
       await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });
@@ -81,6 +107,38 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     } else {
       await save(m, r.positionMs ?? 0, r.durationMs ?? 0, !!r.ended);
     }
+    const priv2 = getSettings().security.privateMode;
+    for (const line of r.study ?? []) {
+      try {
+        const o = JSON.parse(line) as { k: string; i: number; t?: number; text?: string; title?: string; body?: string; quizId?: number; choice?: number; correct?: 0 | 1; v?: number; a?: number; b?: number };
+        const it = part[o.i]; if (!it || (priv2 && !it.private)) continue;
+        if (o.k === 'note') await db.notes.add({ key: it.key, t: o.t ?? null, text: o.text ?? '', createdAt: Date.now() });
+        else if (o.k === 'doubt') await db.bookmarks.add({ key: it.key, t: o.t ?? 0, label: (o.text ?? '').slice(0, 60), kind: 'doubt', text: o.text ?? '', createdAt: Date.now() });
+        else if (o.k === 'formula') await db.formulas.add({ title: o.title ?? 'Formula', body: o.body ?? '', key: it.key, createdAt: Date.now() });
+        else if (o.k === 'attempt' && o.quizId != null && o.quizId >= 0) await db.attempts.add({ quizId: o.quizId, key: it.key, choice: o.choice ?? 0, correct: o.correct ?? 0, at: Date.now() });
+        else if (o.k === 'speed' && o.v) { const pvr = (await db.perVideo.get(it.key)) ?? { key: it.key }; await db.perVideo.put({ ...pvr, speed: o.v }); }
+        else if (o.k === 'ab') { if ((o.a ?? -1) >= 0 && (o.b ?? -1) > (o.a ?? 0)) localStorage.setItem(`hcc.nab.${it.key}`, JSON.stringify({ a: o.a, b: o.b })); else localStorage.removeItem(`hcc.nab.${it.key}`); }
+      } catch { /* skip a bad line */ }
+    }
+    // learning time and daily goal: forward progress of each video, never more than the session length
+    try {
+      const sessionS = (Date.now() - t0) / 1000;
+      const items = r.items?.length ? r.items : [{ positionMs: r.positionMs ?? 0, durationMs: r.durationMs ?? 0, done: !!r.ended }];
+      let left = sessionS;
+      for (let i = 0; i < part.length && i < items.length && left > 0; i++) {
+        const it = part[i]; if (priv2 && !it.private) continue;
+        const gained = Math.min(left, Math.max(0, items[i].positionMs - queue[i].startMs) / 1000);
+        if (gained < 3) continue;
+        left -= gained;
+        const row = (await db.learning.get(it.key)) ?? { key: it.key, watched: 0, completed: 0 as 0 | 1, lastAt: 0 };
+        const dur = items[i].durationMs > 0 ? items[i].durationMs / 1000 : it.duration;
+        const pct = dur ? (items[i].positionMs / 1000 / dur) * 100 : 0;
+        const nowDone = row.completed || items[i].done || (getSettings().edu.enabled && pct >= getSettings().edu.autoCompletePct) ? 1 : 0;
+        await db.learning.put({ ...row, watched: row.watched + gained, lastAt: Date.now(), completed: nowDone as 0 | 1 });
+        const day = todayStr(); const d = (await db.daily.get(day)) ?? { day, seconds: 0 };
+        await db.daily.put({ day, seconds: d.seconds + gained });
+      }
+    } catch { /* analytics must never break the player */ }
     if (r.error) toast(`Native player error: ${r.error}`, 6000);
     return true;
   } catch (e) {

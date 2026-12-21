@@ -562,6 +562,16 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("marksIn", call.getString("marksIn", ""));
             i.putExtra("subsIn", call.getString("subsIn", ""));
             i.putExtra("subStyle", call.getString("subStyle", ""));
+            Integer ss = call.getInt("seekStep", 10);
+            i.putExtra("seekStep", ss == null ? 10 : ss.intValue());
+            Double sd = call.getDouble("speedDef", 1.0);
+            i.putExtra("speedDef", sd == null ? 1.0 : sd.doubleValue());
+            i.putExtra("loop", call.getString("loop", "off"));
+            i.putExtra("aspect", call.getString("aspect", "fit"));
+            Boolean as = call.getBoolean("autoSkip", false);
+            i.putExtra("autoSkip", as != null && as.booleanValue());
+            i.putExtra("skipsIn", call.getString("skipsIn", ""));
+            i.putExtra("studyIn", call.getString("studyIn", ""));
             JSArray qa = call.getArray("queue");
             if (qa != null && qa.length() > 0) {
                 int n = qa.length();
@@ -625,6 +635,12 @@ public class HccMediaStorePlugin extends Plugin {
                     }
                 }
                 o.put("marks", ma);
+            }
+            String[] st = d.getStringArrayExtra("study");
+            if (st != null) {
+                JSArray sta = new JSArray();
+                for (String x : st) sta.put(x);
+                o.put("study", sta);
             }
             String[] sb = d.getStringArrayExtra("subs");
             if (sb != null) {

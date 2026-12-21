@@ -347,3 +347,20 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 74: Why the web player failed (from the build-60 phone report)
 - Phone report: web engine plays MP4 (4 of 4 OK, also through the Web Audio path) but MKV (100 MB and 3.5 GB: never starts), TS (error 4) and an audio-only WebM (no picture) do not. That is the WebView's format limit, not a bug in the player. The report also showed the saved setting `engine web`, so MKV/TS went to the web engine. Fix: one-time migration on Android (flag hcc.engine.mig1) sets engine to native and nativeFallback on, with a toast; Self-test now fails loudly if the engine is not native. Not confirmed on the phone yet.
+
+### Patch 75: Web-player features in the native player
+- New second chip row in the native player: Frame back / Frame forward (pauses, exact seek, about one frame time from the video's fps), Loop (off / one / all), Mute, Audio FX (equalizer bands, bass boost, volume boost via android.media.audiofx on the player's audio session; not remembered between videos), Info (resolution, fps, bitrate, codec, audio format, length).
+- Horizontal swipe on the picture seeks (up to 2 minutes per full-width swipe, applied when the finger lifts); double-tap step now follows Settings > seek step.
+- Speeds now 0.25x to 4x; defaults from Settings: playback speed, aspect (fit / crop / stretch), loop.
+- Skip intro: uses the intro timestamps set in the app (button "Skip intro" while inside the intro; automatic when Settings > auto skip intro is on).
+- Still only in the web player (not in native): notes, doubts, quiz, formulas, learning analytics, audio delay, subtitle delay, timeline thumbnails, custom gesture mapping and sensitivity, per-video speed, saved A-B, outro skip. Java parse-checked only; all inside NativePlayerActivity so a compile error makes CI fall back to the web player (check log for "Built with the native Media3 player").
+
+### Patch 76: Study tools and gestures in the native player
+- "Marks" chip is now "Study": add Bookmark / Note / Doubt / Formula at the current time (typed in a dialog, video pauses while typing); lists this video's bookmarks, chapters, doubts, notes and formulas (tap to jump; formulas open as text). New notes, doubts and formulas are saved into the app database when the player closes (db.notes, bookmarks kind doubt, db.formulas).
+- Pop quizzes: questions from the web Study tools appear at their timestamp (when Settings > Educational mode > pop quizzes is on): pause, choose an option, see right/wrong and the explanation, attempt saved (db.attempts).
+- Per-video speed: each video keeps its own speed (saved to db.perVideo when Settings > per-video is on). A-B loop is remembered per video (localStorage hcc.nab.<key>) and restored.
+- Outro skip: "Skip outro" button when the outro start is set; auto-skips to the next video when auto skip is on.
+- Seek preview: dragging the seek bar shows a small picture of that moment (device files only; if the phone cannot read frames from a file the preview is simply not shown).
+- Gestures follow Settings: enabled, sensitivity, left/right vertical action (brightness / volume / none), horizontal swipe on/off, double-tap side and centre (play/pause).
+- Learning time: forward progress of each video in a native session is added to learning watched time, the daily goal and lecture completion.
+- Not built in native: audio delay and subtitle delay (Media3 has no simple API for either; the web player has them), notes as PDF, Ask-AI/transcript, teacher comments, revision playlist editing, timeline picture preview for network streams. Java parse-checked only; all inside NativePlayerActivity so a compile error makes CI fall back to the web player (check the log).

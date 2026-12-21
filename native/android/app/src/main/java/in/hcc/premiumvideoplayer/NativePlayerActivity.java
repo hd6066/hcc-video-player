@@ -102,10 +102,10 @@ public class NativePlayerActivity extends Activity {
     private TextView rotChip;
     private int fitMode = 0;
     private int rotMode = 0;
-    private int spIdx = 2;
+    private int spIdx = 3;
     private boolean locked = false;
     private boolean swiped = false;
-    private final float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f};
+    private final float[] speeds = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f};
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable hideHud = new Runnable() {
         @Override
@@ -161,16 +161,16 @@ public class NativePlayerActivity extends Activity {
                 Toast.makeText(this, "Screen cast settings not found on this phone", Toast.LENGTH_SHORT).show();
             }
         }), cp);
-        fitChip = chip("Fit", v -> {
-            fitMode = (fitMode + 1) % 3;
-            int mode = fitMode == 0 ? AspectRatioFrameLayout.RESIZE_MODE_FIT : fitMode == 1 ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : AspectRatioFrameLayout.RESIZE_MODE_FILL;
-            view.setResizeMode(mode);
-            fitChip.setText(fitMode == 0 ? "Fit" : fitMode == 1 ? "Crop" : "Stretch");
-        });
+        fitChip = chip("Fit", v -> applyFit((fitMode + 1) % 3));
         bar.addView(fitChip, cp);
         speedChip = chip("1x", v -> {
             spIdx = (spIdx + 1) % speeds.length;
-            if (player != null) player.setPlaybackParameters(new PlaybackParameters(speeds[spIdx]));
+            if (player != null) {
+                player.setPlaybackParameters(new PlaybackParameters(speeds[spIdx]));
+                int ci = player.getCurrentMediaItemIndex();
+                speedByIdx.put(ci, speeds[spIdx]);
+                speedChanged.add(ci);
+            }
             speedChip.setText(speeds[spIdx] + "x");
         });
         bar.addView(speedChip, cp);
@@ -200,7 +200,7 @@ public class NativePlayerActivity extends Activity {
         bar.addView(sleepChip, cp);
         abChip = chip("A-B", v -> abStep());
         bar.addView(abChip, cp);
-        bar.addView(chip("Marks", v -> showMarks()), cp);
+        bar.addView(chip("Study", v -> showMarks()), cp);
         bar.addView(chip("Sub+", v -> pickSubtitle()), cp);
         if (Build.VERSION.SDK_INT >= 26) bar.addView(chip("PiP", v -> enterPip()), cp);
         bar.addView(chip("Lock", v -> setLocked(true)), cp);
@@ -208,6 +208,7 @@ public class NativePlayerActivity extends Activity {
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
         bp.setMargins(dp(8), dp(8), dp(8), 0);
         root.addView(bar, bp);
+        buildSecondBar(cp);
         buildSeekRow();
 
         hud = new TextView(this);
@@ -230,27 +231,54 @@ public class NativePlayerActivity extends Activity {
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> {
             if (!locked) bar.setVisibility(vis == View.VISIBLE ? View.VISIBLE : View.GONE);
             if (seekRow != null) seekRow.setVisibility(bar.getVisibility());
+            if (bar2 != null) bar2.setVisibility(bar.getVisibility());
         });
 
         final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (locked || player == null) return false;
+                if (locked || player == null || !gEnabled) return false;
+                float fx = e.getX() / Math.max(1f, view.getWidth());
+                if (fx > 0.4f && fx < 0.6f && "playpause".equals(gTapCenter)) {
+                    if (player.isPlaying()) player.pause(); else player.play();
+                    swiped = true;
+                    return true;
+                }
+                if ("none".equals(gTapSide)) return false;
                 boolean right = e.getX() > view.getWidth() / 2f;
-                long to = player.getCurrentPosition() + (right ? 10000L : -10000L);
+                long to = player.getCurrentPosition() + (right ? seekStepMs : -seekStepMs);
                 player.seekTo(Math.max(0L, to));
-                showHud(right ? "\u00BB 10 s" : "10 s \u00AB");
+                showHud(right ? "\u00BB " + (seekStepMs / 1000) + " s" : (seekStepMs / 1000) + " s \u00AB");
                 swiped = true;
                 return true;
             }
 
             @Override
             public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                if (locked || a == null || b == null) return false;
+                if (locked || a == null || b == null || player == null || !gEnabled) return false;
+                float tx = b.getX() - a.getX(), ty = b.getY() - a.getY();
+                if (!"none".equals(gHoriz) && (hSeek || Math.abs(tx) > dp(28) && Math.abs(tx) > Math.abs(ty) * 1.5f)) {
+                    // horizontal swipe: drag to seek (applied when the finger lifts)
+                    if (!hSeek) {
+                        hSeek = true;
+                        hBase = player.getCurrentPosition();
+                    }
+                    long dur = player.getDuration() > 0 ? player.getDuration() : 0L;
+                    long span = dur > 0 ? Math.min(dur, 120000L) : 120000L;
+                    long t = hBase + (long) (tx / Math.max(1f, view.getWidth()) * span);
+                    hTarget = Math.max(0L, dur > 0 ? Math.min(dur, t) : t);
+                    long diff = (hTarget - hBase) / 1000L;
+                    showHud(fmtTime(hTarget) + "  (" + (diff >= 0 ? "+" : "") + diff + " s)");
+                    swiped = true;
+                    return true;
+                }
                 if (Math.abs(dy) < Math.abs(dx)) return false;
                 boolean right = a.getX() > view.getWidth() / 2f;
-                float frac = dy / Math.max(1f, view.getHeight() * 0.8f);
-                if (right) changeVolume(frac); else changeBrightness(frac);
+                float frac = dy / Math.max(1f, view.getHeight() * 0.8f) * gSens;
+                String act = right ? gRight : gLeft;
+                if ("volume".equals(act)) changeVolume(frac);
+                else if ("brightness".equals(act)) changeBrightness(frac);
+                else return false;
                 swiped = true;
                 return true;
             }
@@ -258,6 +286,11 @@ public class NativePlayerActivity extends Activity {
         view.setOnTouchListener((v, ev) -> {
             gd.onTouchEvent(ev);
             if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                if (hSeek) {
+                    if (ev.getAction() == MotionEvent.ACTION_UP && player != null && hTarget >= 0) player.seekTo(hTarget);
+                    hSeek = false;
+                    hTarget = -1L;
+                }
                 if (swiped) {
                     swiped = false;
                     return true; // a swipe must not also toggle the controls
@@ -267,11 +300,333 @@ public class NativePlayerActivity extends Activity {
         });
     }
 
+
+    /* ---- extra features that the web player also has ---- */
+    private android.widget.HorizontalScrollView bar2;
+    private TextView loopChip;
+    private TextView muteChip;
+    private TextView skipBtn;
+    private int loopMode = 0;
+    private boolean muted = false;
+    private boolean hSeek = false;
+    private long hBase = 0L;
+    private long hTarget = -1L;
+    private int seekStepMs = 10000;
+    private boolean autoSkip = false;
+    private int autoSkipDone = -1;
+    private int autoOutroDone = -1;
+    private int skipMode = 0;
+    private JSONArray skipsIn = new JSONArray();
+    private android.media.audiofx.Equalizer eq;
+    private android.media.audiofx.BassBoost bass;
+    private android.media.audiofx.LoudnessEnhancer boost;
+
+    private String fmtTime(long ms) {
+        long s = Math.max(0L, ms / 1000L);
+        long h = s / 3600L;
+        long m = (s % 3600L) / 60L;
+        long sec = s % 60L;
+        return h > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec) : String.format(java.util.Locale.US, "%d:%02d", m, sec);
+    }
+
+    private void applyFit(int mode) {
+        fitMode = mode;
+        int rm = mode == 0 ? AspectRatioFrameLayout.RESIZE_MODE_FIT : mode == 1 ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : AspectRatioFrameLayout.RESIZE_MODE_FILL;
+        view.setResizeMode(rm);
+        fitChip.setText(mode == 0 ? "Fit" : mode == 1 ? "Crop" : "Stretch");
+    }
+
+    private void buildSecondBar(LinearLayout.LayoutParams cp) {
+        bar2 = new android.widget.HorizontalScrollView(this);
+        bar2.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(chip("\u25C0 Frame", v -> stepFrame(-1)), cp);
+        row.addView(chip("Frame \u25B6", v -> stepFrame(1)), cp);
+        loopChip = chip("Loop: off", v -> {
+            loopMode = (loopMode + 1) % 3;
+            applyLoop();
+            showHud(loopMode == 0 ? "Loop off" : loopMode == 1 ? "Repeat this video" : "Repeat the playlist");
+        });
+        row.addView(loopChip, cp);
+        muteChip = chip("Mute", v -> {
+            muted = !muted;
+            if (player != null) player.setVolume(muted ? 0f : 1f);
+            muteChip.setText(muted ? "Unmute" : "Mute");
+        });
+        row.addView(muteChip, cp);
+        row.addView(chip("Audio FX", v -> showAudioFx()), cp);
+        row.addView(chip("Info", v -> showInfo()), cp);
+        bar2.addView(row);
+        FrameLayout.LayoutParams p2 = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        p2.setMargins(dp(8), dp(56), dp(8), 0);
+        root.addView(bar2, p2);
+
+        skipBtn = chip("Skip intro \u00BB", v -> {
+            if (player == null) return;
+            if (skipMode == 1) {
+                if (player.hasNextMediaItem()) player.seekToNextMediaItem(); else player.seekTo(Math.max(0L, player.getDuration() - 300L));
+            } else {
+                JSONObject c = skipFor(player.getCurrentMediaItemIndex());
+                if (c != null) player.seekTo((long) (c.optDouble("e", 0) * 1000));
+            }
+            skipBtn.setVisibility(View.GONE);
+        });
+        skipBtn.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sk = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        sk.setMargins(0, 0, dp(18), dp(110));
+        root.addView(skipBtn, sk);
+    }
+
+    private void applyLoop() {
+        if (player == null) return;
+        player.setRepeatMode(loopMode == 0 ? Player.REPEAT_MODE_OFF : loopMode == 1 ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_ALL);
+        loopChip.setText(loopMode == 0 ? "Loop: off" : loopMode == 1 ? "Loop: one" : "Loop: all");
+    }
+
+    /** Defaults from the app settings: speed, aspect, loop. */
+    private void applyDefaults(Intent in) {
+        try {
+            double sd = in.getDoubleExtra("speedDef", 1.0);
+            int best = 3;
+            float bd = 99f;
+            for (int k = 0; k < speeds.length; k++) {
+                float d = Math.abs(speeds[k] - (float) sd);
+                if (d < bd) {
+                    bd = d;
+                    best = k;
+                }
+            }
+            spIdx = best;
+            defSpIdx = best;
+            if (player != null && Math.abs(speeds[spIdx] - 1f) > 0.001f) player.setPlaybackParameters(new PlaybackParameters(speeds[spIdx]));
+            speedChip.setText(speeds[spIdx] + "x");
+            String asp = in.getStringExtra("aspect");
+            if ("fill".equals(asp) || "zoom".equals(asp) || "crop".equals(asp)) applyFit(1);
+            else if ("stretch".equals(asp)) applyFit(2);
+            String lp = in.getStringExtra("loop");
+            loopMode = "one".equals(lp) ? 1 : "all".equals(lp) ? 2 : 0;
+            applyLoop();
+        } catch (Exception ignored) {
+            // keep built-in defaults
+        }
+    }
+
+    /** One frame forward / back (about one frame time; exact seeking is switched on). */
+    private void stepFrame(int dir) {
+        if (player == null) return;
+        player.pause();
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);
+        androidx.media3.common.Format f = player.getVideoFormat();
+        float fps = f != null && f.frameRate > 0f ? f.frameRate : 30f;
+        long step = Math.max(1L, Math.round(1000f / fps));
+        player.seekTo(Math.max(0L, player.getCurrentPosition() + dir * step));
+        showHud(dir > 0 ? "Next frame" : "Previous frame");
+    }
+
+    private void showInfo() {
+        if (player == null) return;
+        StringBuilder sb = new StringBuilder();
+        androidx.media3.common.Format v = player.getVideoFormat();
+        androidx.media3.common.Format a = player.getAudioFormat();
+        if (v != null) {
+            sb.append("Video: ").append(v.width).append("x").append(v.height);
+            if (v.frameRate > 0f) sb.append("  ").append(Math.round(v.frameRate)).append(" fps");
+            if (v.bitrate > 0) sb.append("\nBitrate: ").append(v.bitrate / 1000).append(" kbps");
+            if (v.sampleMimeType != null) sb.append("\nType: ").append(v.sampleMimeType);
+            if (v.codecs != null) sb.append("\nCodec: ").append(v.codecs);
+        } else {
+            sb.append("No video track");
+        }
+        if (a != null) {
+            sb.append("\n\nAudio: ");
+            if (a.sampleMimeType != null) sb.append(a.sampleMimeType);
+            if (a.channelCount > 0) sb.append("  ").append(a.channelCount).append(" ch");
+            if (a.sampleRate > 0) sb.append("  ").append(a.sampleRate).append(" Hz");
+            if (a.bitrate > 0) sb.append("  ").append(a.bitrate / 1000).append(" kbps");
+        }
+        long d = player.getDuration();
+        if (d > 0) sb.append("\n\nLength: ").append(fmtTime(d));
+        sb.append("\nPosition: ").append(fmtTime(player.getCurrentPosition()));
+        try {
+            new android.app.AlertDialog.Builder(this).setTitle("Video information").setMessage(sb.toString()).setPositiveButton("OK", null).show();
+        } catch (Exception ignored) {
+            // activity closing
+        }
+    }
+
+    /** Equalizer, bass boost and loudness boost on this player's audio session (same idea as the web player's Audio menu). */
+    private void showAudioFx() {
+        if (player == null) return;
+        try {
+            int sid = player.getAudioSessionId();
+            if (eq == null) {
+                eq = new android.media.audiofx.Equalizer(0, sid);
+                eq.setEnabled(true);
+            }
+            try {
+                if (bass == null) {
+                    bass = new android.media.audiofx.BassBoost(0, sid);
+                    bass.setEnabled(true);
+                }
+            } catch (Exception ignored) {
+                bass = null;
+            }
+            try {
+                if (boost == null) {
+                    boost = new android.media.audiofx.LoudnessEnhancer(sid);
+                    boost.setEnabled(true);
+                }
+            } catch (Exception ignored) {
+                boost = null;
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Audio effects are not available on this phone for this video", Toast.LENGTH_LONG).show();
+            return;
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(20), dp(8), dp(20), dp(8));
+        final short[] range = eq.getBandLevelRange();
+        for (short b = 0; b < eq.getNumberOfBands(); b++) {
+            final short band = b;
+            TextView t = new TextView(this);
+            t.setText((eq.getCenterFreq(b) / 1000) + " Hz");
+            col.addView(t);
+            android.widget.SeekBar sb = new android.widget.SeekBar(this);
+            sb.setMax(range[1] - range[0]);
+            sb.setProgress(eq.getBandLevel(b) - range[0]);
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
+                    if (user) eq.setBandLevel(band, (short) (p + range[0]));
+                }
+
+                @Override
+                public void onStartTrackingTouch(android.widget.SeekBar s) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(android.widget.SeekBar s) {
+                }
+            });
+            col.addView(sb);
+        }
+        if (bass != null && bass.getStrengthSupported()) {
+            TextView t = new TextView(this);
+            t.setText("Bass boost");
+            col.addView(t);
+            android.widget.SeekBar sb = new android.widget.SeekBar(this);
+            sb.setMax(1000);
+            sb.setProgress(bass.getRoundedStrength());
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
+                    if (user) bass.setStrength((short) p);
+                }
+
+                @Override
+                public void onStartTrackingTouch(android.widget.SeekBar s) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(android.widget.SeekBar s) {
+                }
+            });
+            col.addView(sb);
+        }
+        if (boost != null) {
+            TextView t = new TextView(this);
+            t.setText("Volume boost (louder than the system maximum, use with care)");
+            col.addView(t);
+            android.widget.SeekBar sb = new android.widget.SeekBar(this);
+            sb.setMax(1500);
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
+                    if (user) boost.setTargetGain(p);
+                }
+
+                @Override
+                public void onStartTrackingTouch(android.widget.SeekBar s) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(android.widget.SeekBar s) {
+                }
+            });
+            col.addView(sb);
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(col);
+        try {
+            new android.app.AlertDialog.Builder(this).setTitle("Equalizer and audio effects").setView(sv).setPositiveButton("Done", null).show();
+        } catch (Exception ignored) {
+            // activity closing
+        }
+    }
+
+    private JSONObject skipFor(int idx) {
+        for (int k = 0; k < skipsIn.length(); k++) {
+            JSONObject o = skipsIn.optJSONObject(k);
+            if (o != null && o.optInt("i", -1) == idx) return o;
+        }
+        return null;
+    }
+
+    /** Intro skip with the timestamps set in the app (button, or automatic when the setting is on). */
+    private final Runnable skipTick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                if (player != null) checkQuiz();
+                if (player != null && skipBtn != null && skipsIn.length() > 0) {
+                    int idx = player.getCurrentMediaItemIndex();
+                    JSONObject c = skipFor(idx);
+                    boolean inside = false;
+                    boolean outro = false;
+                    if (c != null) {
+                        long pos = player.getCurrentPosition();
+                        double s = c.optDouble("s", -1);
+                        double e = c.optDouble("e", -1);
+                        inside = s >= 0 && e > s && pos >= s * 1000 && pos < e * 1000 - 500;
+                        if (inside && autoSkip && autoSkipDone != idx) {
+                            autoSkipDone = idx;
+                            player.seekTo((long) (e * 1000));
+                            showHud("Intro skipped");
+                            inside = false;
+                        }
+                        double o = c.optDouble("o", -1);
+                        if (!inside && o >= 0 && pos >= o * 1000 && player.getDuration() > 0 && pos < player.getDuration() - 500) {
+                            outro = true;
+                            if (autoSkip && autoOutroDone != idx) {
+                                autoOutroDone = idx;
+                                if (player.hasNextMediaItem()) {
+                                    player.seekToNextMediaItem();
+                                    showHud("Outro skipped");
+                                    outro = false;
+                                }
+                            }
+                        }
+                    }
+                    inside = inside || outro;
+                    skipMode = outro ? 1 : 0;
+                    skipBtn.setText(outro ? "Skip outro \u00BB" : "Skip intro \u00BB");
+                    skipBtn.setVisibility(inside && !locked && !inPipMode ? View.VISIBLE : View.GONE);
+                }
+            } catch (Exception ignored) {
+                // keep ticking
+            }
+            ui.postDelayed(this, 500);
+        }
+    };
+
     private void setLocked(boolean on) {
         locked = on;
         view.setUseController(!on);
         bar.setVisibility(on ? View.GONE : View.VISIBLE);
         if (seekRow != null) seekRow.setVisibility(bar.getVisibility());
+        if (bar2 != null) bar2.setVisibility(bar.getVisibility());
         unlockBtn.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) view.showController();
     }
@@ -396,7 +751,10 @@ public class NativePlayerActivity extends Activity {
         seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser && player != null && player.getDuration() > 0) seekPos.setText(clock(player.getDuration() * progress / 1000L));
+                if (fromUser && player != null && player.getDuration() > 0) {
+                    seekPos.setText(clock(player.getDuration() * progress / 1000L));
+                    showPreview(player.getDuration() * progress / 1000L);
+                }
             }
 
             @Override
@@ -407,6 +765,7 @@ public class NativePlayerActivity extends Activity {
             @Override
             public void onStopTrackingTouch(android.widget.SeekBar sb) {
                 dragging = false;
+                hidePreview();
                 if (player != null && player.getDuration() > 0) player.seekTo(player.getDuration() * sb.getProgress() / 1000L);
             }
         });
@@ -481,38 +840,403 @@ public class NativePlayerActivity extends Activity {
         return s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) : String.format("%d:%02d", s / 60, s % 60);
     }
 
+
+    /* ================= study tools: notes, doubts, formulas, quizzes, per-video speed, A-B memory, preview ================= */
+    private JSONObject studyIn = new JSONObject();
+    private final ArrayList<String> studyOut = new ArrayList<>();
+    private final java.util.HashMap<Integer, Float> speedByIdx = new java.util.HashMap<>();
+    private final java.util.HashSet<Integer> speedChanged = new java.util.HashSet<>();
+    private final java.util.HashMap<Integer, long[]> abByIdx = new java.util.HashMap<>();
+    private final java.util.HashSet<Integer> abTouched = new java.util.HashSet<>();
+    private final java.util.HashSet<Long> quizDone = new java.util.HashSet<>();
+    private JSONArray notesArr = new JSONArray();
+    private JSONArray formulasArr = new JSONArray();
+    private boolean popQuiz = false;
+    private boolean quizOpen = false;
+    private int curIdx = 0;
+    private int defSpIdx = 3;
+    private boolean gEnabled = true;
+    private float gSens = 1f;
+    private String gLeft = "brightness";
+    private String gRight = "volume";
+    private String gHoriz = "seek";
+    private String gTapSide = "seek";
+    private String gTapCenter = "playpause";
+
+    private interface TextCb {
+        void on(String text);
+    }
+
+    private void loadStudy() {
+        try {
+            JSONObject g = studyIn.optJSONObject("gest");
+            if (g != null) {
+                gEnabled = g.optBoolean("enabled", true);
+                gSens = (float) Math.max(0.3, Math.min(3.0, g.optDouble("sensitivity", 1.0)));
+                gLeft = g.optString("leftVertical", "brightness");
+                gRight = g.optString("rightVertical", "volume");
+                gHoriz = g.optString("horizontal", "seek");
+                gTapSide = g.optString("doubleTapSide", "seek");
+                gTapCenter = g.optString("doubleTapCenter", "playpause");
+            }
+            popQuiz = studyIn.optBoolean("popQuiz", false);
+            JSONArray n = studyIn.optJSONArray("notes");
+            if (n != null) notesArr = n;
+            JSONArray f = studyIn.optJSONArray("formulas");
+            if (f != null) formulasArr = f;
+            JSONArray sp = studyIn.optJSONArray("speed");
+            if (sp != null) {
+                for (int k = 0; k < sp.length(); k++) {
+                    JSONObject o = sp.optJSONObject(k);
+                    if (o != null) speedByIdx.put(o.optInt("i", 0), (float) o.optDouble("v", 1.0));
+                }
+            }
+            JSONArray ab = studyIn.optJSONArray("ab");
+            if (ab != null) {
+                for (int k = 0; k < ab.length(); k++) {
+                    JSONObject o = ab.optJSONObject(k);
+                    if (o != null) abByIdx.put(o.optInt("i", 0), new long[]{o.optLong("a", 0L), o.optLong("b", 0L)});
+                }
+            }
+        } catch (Exception ignored) {
+            // keep defaults
+        }
+    }
+
+    /** Called when the current video changes: restores this video's own speed and A-B loop. */
+    private void onItemChanged() {
+        if (player == null) return;
+        saveItemState(curIdx);
+        int idx = player.getCurrentMediaItemIndex();
+        curIdx = idx;
+        Float sv = speedByIdx.get(idx);
+        float target = sv != null ? sv.floatValue() : speeds[defSpIdx];
+        int best = defSpIdx;
+        float bd = 99f;
+        for (int k = 0; k < speeds.length; k++) {
+            float d = Math.abs(speeds[k] - target);
+            if (d < bd) {
+                bd = d;
+                best = k;
+            }
+        }
+        spIdx = best;
+        player.setPlaybackParameters(new PlaybackParameters(speeds[spIdx]));
+        if (speedChip != null) speedChip.setText(speeds[spIdx] + "x");
+        long[] ab = abByIdx.get(idx);
+        if (ab != null && ab[1] > ab[0]) {
+            abA = ab[0];
+            abB = ab[1];
+            abState = 2;
+            if (abChip != null) abChip.setText("A-B on");
+        } else {
+            abState = 0;
+            if (abChip != null) abChip.setText("A-B");
+        }
+        autoSkipDone = -1;
+        autoOutroDone = -1;
+        closePreview();
+    }
+
+    private void saveItemState(int idx) {
+        if (abState == 2) {
+            abByIdx.put(idx, new long[]{abA, abB});
+            abTouched.add(idx);
+        } else if (abByIdx.containsKey(idx)) {
+            abByIdx.remove(idx);
+            abTouched.add(idx);
+        }
+    }
+
+    private void flushStudy() {
+        try {
+            for (Integer i : speedChanged) {
+                Float v = speedByIdx.get(i);
+                if (v == null) continue;
+                JSONObject o = new JSONObject();
+                o.put("k", "speed");
+                o.put("i", i.intValue());
+                o.put("v", v.doubleValue());
+                studyOut.add(o.toString());
+            }
+            for (Integer i : abTouched) {
+                long[] ab = abByIdx.get(i);
+                JSONObject o = new JSONObject();
+                o.put("k", "ab");
+                o.put("i", i.intValue());
+                o.put("a", ab != null ? ab[0] : -1L);
+                o.put("b", ab != null ? ab[1] : -1L);
+                studyOut.add(o.toString());
+            }
+        } catch (Exception ignored) {
+            // nothing to flush
+        }
+    }
+
+    private void askText(String title, String hint, boolean multi, final TextCb cb) {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint(hint);
+        if (multi) {
+            et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            et.setMinLines(3);
+        } else {
+            et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        }
+        final boolean was = player != null && player.isPlaying();
+        if (was) player.pause();
+        try {
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(this).setTitle(title).setView(et)
+                .setPositiveButton("Save", (dlg, w) -> {
+                    String t = et.getText().toString().trim();
+                    if (t.length() > 0) cb.on(t);
+                })
+                .setNegativeButton("Cancel", null).create();
+            d.setOnDismissListener(x -> {
+                if (was && player != null) player.play();
+            });
+            d.show();
+        } catch (Exception ignored) {
+            // activity closing
+        }
+    }
+
+    private void addStudy(String kind, long ms, String text) {
+        try {
+            int idx = player.getCurrentMediaItemIndex();
+            JSONObject o = new JSONObject();
+            o.put("k", kind);
+            o.put("i", idx);
+            o.put("t", ms / 1000L);
+            o.put("text", text);
+            studyOut.add(o.toString());
+            if ("note".equals(kind)) {
+                JSONObject n = new JSONObject();
+                n.put("i", idx);
+                n.put("t", ms / 1000L);
+                n.put("text", text);
+                notesArr.put(n);
+            } else {
+                JSONObject m = new JSONObject();
+                m.put("i", idx);
+                m.put("t", ms / 1000L);
+                m.put("l", "Doubt: " + text);
+                marksIn.put(m);
+            }
+            showHud((("note".equals(kind)) ? "Note" : "Doubt") + " saved at " + clock(ms));
+        } catch (Exception ignored) {
+            // could not store
+        }
+    }
+
     private void showMarks() {
         if (player == null) return;
         final int idx = player.getCurrentMediaItemIndex();
+        final long now = player.getCurrentPosition();
         final ArrayList<String> labels = new ArrayList<>();
-        final ArrayList<Long> times = new ArrayList<>();
-        labels.add("+ Add bookmark here (" + clock(player.getCurrentPosition()) + ")");
-        times.add(-1L);
+        final ArrayList<Runnable> acts = new ArrayList<>();
+        labels.add("+ Bookmark here (" + clock(now) + ")");
+        acts.add(() -> {
+            marksOut.add(idx + "|" + now);
+            showHud("Bookmark saved at " + clock(now));
+        });
+        labels.add("+ Note here");
+        acts.add(() -> askText("Note at " + clock(now), "Type your note", true, t -> addStudy("note", now, t)));
+        labels.add("+ Doubt here (ask the teacher)");
+        acts.add(() -> askText("Doubt at " + clock(now), "Type your doubt", true, t -> addStudy("doubt", now, t)));
+        labels.add("+ Formula (title and text)");
+        acts.add(() -> askText("Formula title", "e.g. Quadratic formula", false, title ->
+            askText("Formula", "e.g. x = (-b \u00B1 \u221A(b\u00B2-4ac)) / 2a", true, body -> {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("k", "formula");
+                    o.put("i", idx);
+                    o.put("title", title);
+                    o.put("body", body);
+                    studyOut.add(o.toString());
+                    JSONObject f = new JSONObject();
+                    f.put("i", idx);
+                    f.put("title", title);
+                    f.put("body", body);
+                    formulasArr.put(f);
+                    showHud("Formula saved");
+                } catch (Exception ignored) {
+                    // not stored
+                }
+            })));
         for (int k = 0; k < marksIn.length(); k++) {
             JSONObject o = marksIn.optJSONObject(k);
             if (o != null && o.optInt("i", 0) == idx) {
-                labels.add(clock(o.optLong("t", 0L) * 1000L) + "  " + o.optString("l", ""));
-                times.add(o.optLong("t", 0L) * 1000L);
+                final long t = o.optLong("t", 0L) * 1000L;
+                labels.add(clock(t) + "  " + o.optString("l", ""));
+                acts.add(() -> player.seekTo(t));
             }
         }
         for (String m : marksOut) {
             String[] p = m.split("\\|", 2);
             if (p.length == 2 && p[0].equals(String.valueOf(idx))) {
-                labels.add(clock(Long.parseLong(p[1])) + "  Bookmark (new)");
-                times.add(Long.parseLong(p[1]));
+                final long t = Long.parseLong(p[1]);
+                labels.add(clock(t) + "  Bookmark (new)");
+                acts.add(() -> player.seekTo(t));
             }
         }
-        new android.app.AlertDialog.Builder(this).setTitle("Bookmarks, chapters and doubts").setItems(labels.toArray(new String[0]), (dlg, which) -> {
-            if (player == null) return;
-            if (which == 0) {
-                marksOut.add(idx + "|" + player.getCurrentPosition());
-                showHud("Bookmark saved at " + clock(player.getCurrentPosition()));
-            } else {
-                player.seekTo(times.get(which));
+        for (int k = 0; k < notesArr.length(); k++) {
+            final JSONObject o = notesArr.optJSONObject(k);
+            if (o != null && o.optInt("i", 0) == idx) {
+                final long t = o.optLong("t", -1L) * 1000L;
+                labels.add((t >= 0 ? clock(t) + "  " : "") + "Note: " + o.optString("text", ""));
+                acts.add(() -> {
+                    if (t >= 0) player.seekTo(t);
+                });
             }
+        }
+        for (int k = 0; k < formulasArr.length(); k++) {
+            final JSONObject o = formulasArr.optJSONObject(k);
+            if (o != null && (o.optInt("i", -1) == idx || o.optInt("i", -1) < 0)) {
+                labels.add("\u2211 " + o.optString("title", "Formula"));
+                acts.add(() -> new android.app.AlertDialog.Builder(this).setTitle(o.optString("title", "Formula")).setMessage(o.optString("body", "")).setPositiveButton("OK", null).show());
+            }
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Study: bookmarks, notes, doubts, formulas").setItems(labels.toArray(new String[0]), (dlg, which) -> {
+            if (player != null && which >= 0 && which < acts.size()) acts.get(which).run();
         }).setNegativeButton("Close", null).show();
     }
 
+    /** Pop quiz at its timestamp (the questions made in the web player's Study tools). */
+    private void checkQuiz() {
+        if (!popQuiz || quizOpen || player == null || !player.isPlaying()) return;
+        JSONArray qa = studyIn.optJSONArray("quiz");
+        if (qa == null) return;
+        int idx = player.getCurrentMediaItemIndex();
+        long pos = player.getCurrentPosition();
+        for (int k = 0; k < qa.length(); k++) {
+            JSONObject q = qa.optJSONObject(k);
+            if (q == null || q.optInt("i", -1) != idx) continue;
+            long t = (long) (q.optDouble("t", 0) * 1000);
+            long id = q.optLong("id", -1L);
+            if (!quizDone.contains(id) && pos >= t && pos < t + 2500) {
+                quizDone.add(id);
+                showQuiz(q, idx);
+                return;
+            }
+        }
+    }
+
+    private void showQuiz(final JSONObject q, final int idx) {
+        JSONArray op = q.optJSONArray("options");
+        if (op == null || op.length() < 2) return;
+        final String[] opts = new String[op.length()];
+        for (int k = 0; k < opts.length; k++) opts[k] = op.optString(k, "");
+        final int ans = q.optInt("answer", 0);
+        quizOpen = true;
+        player.pause();
+        try {
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(this).setTitle(q.optString("question", "Quiz")).setCancelable(false)
+                .setItems(opts, (dlg, which) -> {
+                    try {
+                        JSONObject o = new JSONObject();
+                        o.put("k", "attempt");
+                        o.put("i", idx);
+                        o.put("quizId", q.optLong("id", -1L));
+                        o.put("choice", which);
+                        o.put("correct", which == ans ? 1 : 0);
+                        studyOut.add(o.toString());
+                    } catch (Exception ignored) {
+                        // not stored
+                    }
+                    String ex = q.optString("explain", "");
+                    new android.app.AlertDialog.Builder(this).setTitle(which == ans ? "Correct" : "Not correct")
+                        .setMessage((which == ans ? "" : "Right answer: " + opts[Math.max(0, Math.min(opts.length - 1, ans))] + "\n\n") + ex)
+                        .setPositiveButton("Continue", null).setOnDismissListener(x -> {
+                            quizOpen = false;
+                            if (player != null) player.play();
+                        }).show();
+                })
+                .setNegativeButton("Skip", (dlg, w) -> {
+                    quizOpen = false;
+                    if (player != null) player.play();
+                }).create();
+            d.show();
+        } catch (Exception e) {
+            quizOpen = false;
+            if (player != null) player.play();
+        }
+    }
+
+    /* ---- picture preview while dragging the seek bar (local files only) ---- */
+    private android.widget.ImageView previewImg;
+    private android.media.MediaMetadataRetriever mmr;
+    private Uri mmrUri;
+    private boolean mmrFailed = false;
+    private int previewSeq = 0;
+    private final java.util.concurrent.ExecutorService previewPool = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void closePreview() {
+        previewSeq++;
+        mmrUri = null;
+        mmrFailed = false;
+        final android.media.MediaMetadataRetriever old = mmr;
+        mmr = null;
+        if (old != null) {
+            previewPool.execute(() -> {
+                try {
+                    old.release();
+                } catch (Exception ignored) {
+                    // already released
+                }
+            });
+        }
+        hidePreview();
+    }
+
+    private void hidePreview() {
+        if (previewImg != null) previewImg.setVisibility(View.GONE);
+    }
+
+    private void showPreview(final long ms) {
+        if (player == null || mmrFailed) return;
+        MediaItem cur = player.getCurrentMediaItem();
+        if (cur == null || cur.localConfiguration == null) return;
+        final Uri u = cur.localConfiguration.uri;
+        String sch = u.getScheme();
+        if (sch == null || !(sch.equals("content") || sch.equals("file"))) return;
+        if (previewImg == null) {
+            previewImg = new android.widget.ImageView(this);
+            previewImg.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable pb = new GradientDrawable();
+            pb.setColor(0xFF000000);
+            pb.setStroke(dp(2), Color.WHITE);
+            pb.setCornerRadius(dp(8));
+            previewImg.setBackground(pb);
+            FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(160), dp(90), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            pp.setMargins(0, 0, 0, dp(110));
+            previewImg.setVisibility(View.GONE);
+            root.addView(previewImg, pp);
+        }
+        final int seq = ++previewSeq;
+        previewPool.execute(() -> {
+            try {
+                if (mmr == null || !u.equals(mmrUri)) {
+                    if (mmr != null) mmr.release();
+                    mmr = new android.media.MediaMetadataRetriever();
+                    mmr.setDataSource(this, u);
+                    mmrUri = u;
+                }
+                android.graphics.Bitmap bm = mmr.getFrameAtTime(ms * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (bm == null) return;
+                int w = 320;
+                int h = Math.max(1, bm.getHeight() * w / Math.max(1, bm.getWidth()));
+                final android.graphics.Bitmap sm = android.graphics.Bitmap.createScaledBitmap(bm, w, h, true);
+                ui.post(() -> {
+                    if (seq == previewSeq && dragging && previewImg != null) {
+                        previewImg.setImageBitmap(sm);
+                        previewImg.setVisibility(View.VISIBLE);
+                    }
+                });
+            } catch (Exception e) {
+                mmrFailed = true;
+            }
+        });
+    }
     private void pickSubtitle() {
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -721,6 +1445,7 @@ public class NativePlayerActivity extends Activity {
                     if (prev >= 0 && prev < qDone.length) qDone[prev] = true;
                 }
                 if (mi != null && titleView != null) titleView.setText(mi.mediaMetadata.title);
+                onItemChanged();
             }
 
             @Override
@@ -753,10 +1478,23 @@ public class NativePlayerActivity extends Activity {
             if (mi != null && mi.length() > 2) marksIn = new JSONArray(mi);
             String si = in.getStringExtra("subsIn");
             if (si != null && si.length() > 2) subsIn = new JSONArray(si);
+            String ki = in.getStringExtra("skipsIn");
+            if (ki != null && ki.length() > 2) skipsIn = new JSONArray(ki);
         } catch (Exception ignored) {
             // bad extras: continue without bookmarks / saved subtitles
         }
         ui.post(abTick);
+        try {
+            String st = in.getStringExtra("studyIn");
+            if (st != null && st.length() > 2) studyIn = new JSONObject(st);
+        } catch (Exception ignored) {
+            // bad study data: continue without it
+        }
+        loadStudy();
+        seekStepMs = Math.max(1, in.getIntExtra("seekStep", 10)) * 1000;
+        autoSkip = in.getBooleanExtra("autoSkip", false);
+        applyDefaults(in);
+        ui.post(skipTick);
         List<MediaItem> items = new ArrayList<>();
         String[] qu = in.getStringArrayExtra("qUris");
         String[] qt = in.getStringArrayExtra("qTitles");
@@ -787,7 +1525,9 @@ public class NativePlayerActivity extends Activity {
             for (int k = 0; k < qs.length && k < qPos.length; k++) qPos[k] = qs[k];
         }
         player.setMediaItems(items, index, startMs > 0 ? startMs : 0L);
+        curIdx = index;
         titleView.setText(items.get(index).mediaMetadata.title);
+        onItemChanged();
         ui.post(poll);
         player.prepare();
         player.play();
@@ -811,6 +1551,7 @@ public class NativePlayerActivity extends Activity {
         ui.removeCallbacks(sleepRun);
         ui.removeCallbacks(sessionTick);
         ui.removeCallbacks(abTick);
+        ui.removeCallbacks(skipTick);
         ui.removeCallbacks(seekTick);
         if (tvDev != null) HccDlna.stop(tvDev);
         if (msession != null) {
@@ -823,6 +1564,9 @@ public class NativePlayerActivity extends Activity {
         r.putExtra("qDur", qDur);
         r.putExtra("qDone", qDone);
         r.putExtra("qIndex", player != null ? player.getCurrentMediaItemIndex() : 0);
+        saveItemState(curIdx);
+        flushStudy();
+        r.putExtra("study", studyOut.toArray(new String[0]));
         r.putExtra("marks", marksOut.toArray(new String[0]));
         r.putExtra("subs", subsOut.toArray(new String[0]));
         if (player != null) {
@@ -854,6 +1598,7 @@ public class NativePlayerActivity extends Activity {
         if (view != null) view.setUseController(!inPip && !locked);
         if (bar != null) bar.setVisibility(inPip ? View.GONE : View.VISIBLE);
         if (seekRow != null && bar != null) seekRow.setVisibility(bar.getVisibility());
+        if (bar2 != null && bar != null) bar2.setVisibility(bar.getVisibility());
     }
 
     private boolean inPipMode = false;
@@ -868,6 +1613,14 @@ public class NativePlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (!finishing) finishWithResult();
+        closePreview();
+        try {
+            if (eq != null) eq.release();
+            if (bass != null) bass.release();
+            if (boost != null) boost.release();
+        } catch (Exception ignored) {
+            // effects already gone
+        }
         if (player != null) {
             player.release();
             player = null;
