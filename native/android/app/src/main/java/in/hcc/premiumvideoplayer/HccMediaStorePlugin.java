@@ -562,14 +562,14 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("marksIn", call.getString("marksIn", ""));
             i.putExtra("subsIn", call.getString("subsIn", ""));
             i.putExtra("subStyle", call.getString("subStyle", ""));
-            Integer ss = call.getInt("seekStep", 10);
-            i.putExtra("seekStep", ss == null ? 10 : ss.intValue());
-            Double sd = call.getDouble("speedDef", 1.0);
-            i.putExtra("speedDef", sd == null ? 1.0 : sd.doubleValue());
+            Integer seekStepV = call.getInt("seekStep", 10);
+            i.putExtra("seekStep", seekStepV == null ? 10 : seekStepV.intValue());
+            Double speedDefV = call.getDouble("speedDef", 1.0);
+            i.putExtra("speedDef", speedDefV == null ? 1.0 : speedDefV.doubleValue());
             i.putExtra("loop", call.getString("loop", "off"));
             i.putExtra("aspect", call.getString("aspect", "fit"));
-            Boolean as = call.getBoolean("autoSkip", false);
-            i.putExtra("autoSkip", as != null && as.booleanValue());
+            Boolean autoSkipV = call.getBoolean("autoSkip", false);
+            i.putExtra("autoSkip", autoSkipV != null && autoSkipV.booleanValue());
             i.putExtra("skipsIn", call.getString("skipsIn", ""));
             i.putExtra("studyIn", call.getString("studyIn", ""));
             JSArray qa = call.getArray("queue");
@@ -636,11 +636,11 @@ public class HccMediaStorePlugin extends Plugin {
                 }
                 o.put("marks", ma);
             }
-            String[] st = d.getStringArrayExtra("study");
-            if (st != null) {
-                JSArray sta = new JSArray();
-                for (String x : st) sta.put(x);
-                o.put("study", sta);
+            String[] studyArr = d.getStringArrayExtra("study");
+            if (studyArr != null) {
+                JSArray studyJs = new JSArray();
+                for (String x : studyArr) studyJs.put(x);
+                o.put("study", studyJs);
             }
             String[] sb = d.getStringArrayExtra("subs");
             if (sb != null) {

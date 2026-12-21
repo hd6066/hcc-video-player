@@ -364,3 +364,6 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Gestures follow Settings: enabled, sensitivity, left/right vertical action (brightness / volume / none), horizontal swipe on/off, double-tap side and centre (play/pause).
 - Learning time: forward progress of each video in a native session is added to learning watched time, the daily goal and lecture completion.
 - Not built in native: audio delay and subtitle delay (Media3 has no simple API for either; the web player has them), notes as PDF, Ask-AI/transcript, teacher comments, revision playlist editing, timeline picture preview for network streams. Java parse-checked only; all inside NativePlayerActivity so a compile error makes CI fall back to the web player (check the log).
+
+### Patch 77: Compile fix
+- CI error: "variable ss is already defined in method openNative" in HccMediaStorePlugin (my new extras reused the name of an existing local). Renamed the new locals (seekStepV, speedDefV, autoSkipV, studyArr). Because this is core app code, the fallback build failed too; the whole build was red.
