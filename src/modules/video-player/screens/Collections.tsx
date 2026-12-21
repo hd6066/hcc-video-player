@@ -7,7 +7,7 @@ import { openMedia } from '../ui/MediaViews';
 import { nav, useBackGuard, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { fmtSize, fmtTime } from '../lib/util';
-import type { MediaItem } from '../types';
+import type { ImageItem, MediaItem } from '../types';
 import { usePositions } from '../ui/MediaViews';
 import { duplicateKeys } from '../lib/selection';
 
@@ -73,6 +73,7 @@ export function CollectionDetail({ id }: { id: number }) {
   const col = useLiveQuery(() => db.collections.get(id), [id]);
   const media = useLiveQuery(() => db.media.where('private').equals(0).toArray(), [], [] as MediaItem[]);
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
+  const imgs = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
   const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const [adding, setAdding] = useState<null | 'files' | 'lists'>(null);
   const [find, setFind] = useState('');
@@ -82,6 +83,7 @@ export function CollectionDetail({ id }: { id: number }) {
   useBackGuard(!!adding, () => setAdding(null));
   if (!col) return <Screen title="Collection"><Empty text="Collection not found." /></Screen>;
   const files = col.keys.map((k) => byKey.get(k)).filter(Boolean) as MediaItem[];
+  const photos = col.keys.map((k) => imgs.find((x) => x.key === k)).filter(Boolean) as ImageItem[];
   const pls = col.playlistIds.map((p) => lists.find((l) => l.id === p)).filter(Boolean) as typeof lists;
   const plKeys = pls.flatMap((p) => p.keys);
   const allKeys = [...new Set([...files.map((m) => m.key), ...plKeys])].filter((k) => byKey.has(k));
@@ -99,7 +101,7 @@ export function CollectionDetail({ id }: { id: number }) {
     <Screen title={col.name} actions={<div className="flex gap-2">
       <button aria-label="Rename" className="rounded-full bg-surface p-2" onClick={() => { setNm(col.name); setRen(true); }}><Pencil size={18} /></button>
       <button aria-label="Delete collection" className="rounded-full bg-surface p-2" onClick={async () => { if (confirm('Delete this collection? Videos and playlists inside are not deleted.')) { await db.collections.delete(id); history.back(); } }}><Trash2 size={18} className="text-red-400" /></button></div>}>
-      <p className="mb-2 text-xs text-muted">{files.length} files · {pls.length} playlists · {fmtTime(dur)} · {fmtSize(size)}</p>
+      <p className="mb-2 text-xs text-muted">{files.length} files · {photos.length} photos · {pls.length} playlists · {fmtTime(dur)} · {fmtSize(size)}</p>
       <div className="mb-3 grid grid-cols-2 gap-2">
         <button className="btn btn-primary" disabled={!allKeys.length} onClick={() => play(false)}><Play size={16} />Play all</button>
         <button className="btn btn-ghost" disabled={!allKeys.length} onClick={() => play(true)}><Shuffle size={16} />Shuffle</button>
@@ -111,13 +113,18 @@ export function CollectionDetail({ id }: { id: number }) {
           <div key={p.id} className="flex items-center gap-3 rounded-2xl bg-surface p-3 text-sm">
             <ListMusic size={18} className="text-secondary" /><button className="min-w-0 flex-1 truncate text-left" onClick={() => nav(`/playlist/${p.id}`)}>{p.name}<span className="ml-2 text-xs text-muted">{p.keys.length}</span></button>
             <button aria-label="Remove playlist from collection" onClick={() => db.collections.update(id, { playlistIds: col.playlistIds.filter((x) => x !== p.id) })}><X size={16} className="text-muted" /></button></div>))}</div></>}
+      {photos.length > 0 && <><div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Photos</div>
+        <div className="mb-3 grid grid-cols-4 gap-1.5">{photos.map((p) => (
+          <div key={p.key} className="relative aspect-square overflow-hidden rounded-xl bg-surface2">
+            <button aria-label={`Open ${p.name}`} className="h-full w-full" onClick={() => nav(`/images?q=${encodeURIComponent(p.name)}`)}><img src={p.thumb} alt={p.name} loading="lazy" className="h-full w-full object-cover" /></button>
+            <button aria-label="Remove photo from collection" className="absolute right-1 top-1 rounded-full bg-black/60 p-1" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== p.key) })}><X size={12} /></button></div>))}</div></>}
       {files.length > 0 && <><div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Files</div>
         <div className="flex flex-col gap-2">{files.map((m) => (
           <div key={m.key} className="flex items-center gap-2 rounded-2xl bg-surface p-3 text-sm">
             <button className="min-w-0 flex-1 truncate text-left" onClick={() => openMedia(m, files.map((f) => f.key))}>{m.name}</button>
             <span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : ''}</span>
             <button aria-label="Remove from collection" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== m.key) })}><X size={16} className="text-muted" /></button></div>))}</div></>}
-      {files.length === 0 && pls.length === 0 && <Empty icon={<Folders size={44} />} text="Empty collection. Add videos or playlists with the buttons above." />}
+      {files.length === 0 && photos.length === 0 && pls.length === 0 && <Empty icon={<Folders size={44} />} text="Empty collection. Add videos or playlists with the buttons above." />}
       <Sheet open={adding !== null} onClose={() => setAdding(null)} title={adding === 'files' ? 'Add videos' : 'Add playlists'} tall>
         {adding === 'files' && <div className="relative mb-3"><Search size={16} className="absolute left-3 top-3 text-muted" /><input className="input pl-9" placeholder="Search library…" value={find} onChange={(e) => setFind(e.target.value)} /></div>}
         <div className="mb-3 flex flex-col gap-1.5">

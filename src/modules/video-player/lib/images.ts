@@ -73,10 +73,17 @@ export async function applyPendingFavs(): Promise<void> {
 export const hiddenAlbums = (): string[] => { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]'); } catch { return []; } };
 export const setHiddenAlbums = (a: string[]) => { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(a)); } catch { /* storage unavailable */ } };
 
-export type ImgFilter = 'all' | 'fav' | 'camera' | 'shots' | 'downloads' | 'large' | 'hd' | 'mp12' | 'portrait' | 'landscape' | 'square' | 'today' | 'week' | 'month' | 'png' | 'gif' | 'webp';
-export const IMG_FILTERS: [ImgFilter, string][] = [['all', 'All'], ['fav', 'Favorites'], ['camera', 'Camera'], ['shots', 'Screenshots'], ['downloads', 'Downloads'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['large', 'Large 5 MB+'], ['hd', 'Full HD+'], ['mp12', '12 MP+'], ['portrait', 'Portrait'], ['landscape', 'Landscape'], ['square', 'Square'], ['png', 'PNG'], ['gif', 'GIF'], ['webp', 'WebP']];
+export type ImgFilter = 'all' | 'fav' | 'camera' | 'shots' | 'downloads' | 'large' | 'hd' | 'mp12' | 'portrait' | 'landscape' | 'square' | 'today' | 'week' | 'month' | 'png' | 'gif' | 'webp' | 'dup';
+export const IMG_FILTERS: [ImgFilter, string][] = [['all', 'All'], ['fav', 'Favorites'], ['camera', 'Camera'], ['shots', 'Screenshots'], ['downloads', 'Downloads'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['large', 'Large 5 MB+'], ['hd', 'Full HD+'], ['mp12', '12 MP+'], ['portrait', 'Portrait'], ['landscape', 'Landscape'], ['square', 'Square'], ['png', 'PNG'], ['gif', 'GIF'], ['webp', 'WebP'], ['dup', 'Duplicates']];
 
-export function matchFilter(i: ImageItem, f: ImgFilter, now = Date.now()): boolean {
+/** Photos that look like copies: same file size and same pixel size (needs at least 2). */
+export function dupGroups(items: ImageItem[]): ImageItem[][] {
+  const m = new Map<string, ImageItem[]>();
+  for (const i of items) { if (i.size <= 0) continue; const k = `${i.size}|${i.width}x${i.height}`; const a = m.get(k); if (a) a.push(i); else m.set(k, [i]); }
+  return [...m.values()].filter((g) => g.length > 1);
+}
+
+export function matchFilter(i: ImageItem, f: ImgFilter, now = Date.now(), dups?: Set<string>): boolean {
   const fl = i.folder.toLowerCase(), nm = i.name.toLowerCase(), day = 86400_000, ts = i.lastModified || i.addedAt;
   switch (f) {
     case 'all': return true;
@@ -96,5 +103,6 @@ export function matchFilter(i: ImageItem, f: ImgFilter, now = Date.now()): boole
     case 'png': return i.ext === 'png';
     case 'gif': return i.ext === 'gif';
     case 'webp': return i.ext === 'webp';
+    case 'dup': return !!dups?.has(i.key);
   }
 }

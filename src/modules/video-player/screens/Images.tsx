@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Pause, Play, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink, Share2, RotateCw } from 'lucide-react';
+import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Pause, Play, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink, Share2, RotateCw, Folders } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
 import { useBackGuard, useKept, useRoute } from '../lib/router';
@@ -8,7 +8,8 @@ import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
 import { shareFiles } from '../lib/mediastore';
-import { HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
+import { CollectionPicker } from '../ui/SelectionTools';
+import { dupGroups, HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
 import type { ImageItem } from '../types';
 
 type Sort = 'date' | 'name' | 'size' | 'res';
@@ -74,17 +75,18 @@ export function Images() {
   useEffect(() => { if (native) void refresh(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visible = useMemo(() => all.filter((i) => showHidden || !hidden.includes(i.folder)), [all, hidden, showHidden]);
+  const dupSet = useMemo(() => new Set(dupGroups(visible).flat().map((i) => i.key)), [visible]);
   const base = useMemo(() => {
     const t = text.toLowerCase().split(/\s+/).filter(Boolean);
     const now = Date.now();
-    const r = visible.filter((i) => matchFilter(i, filter, now) && t.every((w) => i.name.toLowerCase().includes(w) || i.folder.toLowerCase().includes(w)));
+    const r = visible.filter((i) => matchFilter(i, filter, now, dupSet) && t.every((w) => i.name.toLowerCase().includes(w) || i.folder.toLowerCase().includes(w)));
     const by: Record<Sort, (a: ImageItem, b: ImageItem) => number> = {
       date: (a, b) => (b.lastModified || b.addedAt) - (a.lastModified || a.addedAt), name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
       size: (a, b) => b.size - a.size, res: (a, b) => mp(b) - mp(a),
     };
     return r.sort(by[sort]);
-  }, [visible, filter, sort, text]);
-  const counts = useMemo(() => { const now = Date.now(); const c = new Map<ImgFilter, number>(); IMG_FILTERS.forEach(([f]) => c.set(f, visible.filter((i) => matchFilter(i, f, now)).length)); return c; }, [visible]);
+  }, [visible, filter, sort, text, dupSet]);
+  const counts = useMemo(() => { const now = Date.now(); const c = new Map<ImgFilter, number>(); IMG_FILTERS.forEach(([f]) => c.set(f, visible.filter((i) => matchFilter(i, f, now, dupSet)).length)); return c; }, [visible, dupSet]);
   const groups = useMemo(() => (group === 'none' ? [] : makeGroups(base, group)), [base, group]);
   const og = openG ? groups.find((g) => g.key === openG) : undefined;
   const list = og ? og.items : base;
@@ -113,6 +115,7 @@ export function Images() {
     if (!selKeys.length || !confirm(`Move ${selKeys.length} photo(s) from your phone to the Trash? Android will ask you to confirm. They stay restorable for about 30 days.`)) return;
     try { if (await trashImages(selKeys)) { toast('Moved to Trash'); clear(); } else toast('Cancelled'); } catch (e) { toast((e as Error).message); }
   };
+  const [colOpen, setColOpen] = useState(false);
   const doFav = async () => {
     const on = selItems.some((i) => !i.favorite);
     await db.images.where('key').anyOf(selKeys).modify({ favorite: on ? 1 : 0 });
@@ -165,6 +168,7 @@ export function Images() {
         <button aria-label="Select" className={`rounded-xl px-3 ${pick ? 'bg-primary text-white' : 'bg-surface2'}`} onClick={() => setPick((v) => !v)}><CheckSquare size={18} /></button>
       </div>
       {og && <button className="mb-2 flex items-center gap-1 text-xs text-primary" onClick={() => setOpenG('')}><ChevronLeft size={14} />All groups</button>}
+      {filter === 'dup' && base.length > 0 && <div className="mb-3 flex items-center gap-2 rounded-xl bg-surface p-3 text-xs"><span className="flex-1">{dupGroups(visible).length} sets of look-alike photos (same size and pixels). Keep one of each, then trash the rest.</span><button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={() => { const extra = dupGroups(visible).flatMap((g) => [...g].sort((a, b) => (a.lastModified || a.addedAt) - (b.lastModified || b.addedAt)).slice(1)); setPick(true); setSel(new Set(extra.map((x) => x.key))); toast(`${extra.length} extra copies selected (the oldest of each set is kept)`); }}>Select extra copies</button></div>}
       {<div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">{IMG_FILTERS.filter(([f]) => f === 'all' || (counts.get(f) ?? 0) > 0 || f === filter).map(([f, l]) => <button key={f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs ${filter === f ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{l}{f !== 'all' && <span className="ml-1 opacity-70">{counts.get(f)}</span>}</button>)}</div>}
       {all.length > 0 && <div className="mb-2 flex items-center justify-between text-xs text-muted"><span>{showGroups ? `${groups.length} groups · ${base.length} photos` : `${list.length} photos · ${fmtSize(list.reduce((s, x) => s + x.size, 0))}`}</span>
         {(() => { try { return (JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]') as string[]).length > 0; } catch { return false; } })() && <button className="underline" onClick={() => setShowHidden((v) => !v)}>{showHidden ? 'Hide hidden albums' : 'Show hidden albums'}</button>}</div>}
@@ -180,6 +184,7 @@ export function Images() {
             [<FolderInput size={18} />, 'Move', () => setSheet('move'), native],
             [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && selKeys.length === 1],
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
+            [<Folders size={18} />, 'Collection', () => setColOpen(true), true],
             [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, 'Trash', doTrash, native],
@@ -193,6 +198,7 @@ export function Images() {
       <Sheet open={sheet === 'group'} onClose={() => setSheet(null)} title="Group by">
         {GROUPS.map(([v, l, d]) => <Row key={v} title={l} sub={d} right={group === v ? <span className="text-primary">✓</span> : undefined} onClick={() => { setGroup(v); setOpenG(''); clear(); setSheet(null); }} />)}
       </Sheet>
+      <CollectionPicker open={colOpen} onClose={() => { setColOpen(false); clear(); }} keys={selKeys} />
       <Sheet open={sheet === 'info'} onClose={() => setSheet(null)} title="Photo information">
         {selItems.length === 1 ? (() => { const i = selItems[0]; return <>{[['Name', i.name], ['Album', i.folder], ['Size', fmtSize(i.size)], ['Resolution', `${i.width} x ${i.height} (${mp(i).toFixed(1)} MP)`], ['Type', i.mime], ['Modified', when(i.lastModified)], ['Added', when(i.addedAt)]].map(([a, b]) => <Row key={a} title={a} right={<span className="max-w-[60%] truncate text-xs text-muted">{b}</span>} />)}</>; })() : <>
           <Row title="Photos" right={<span>{selItems.length}</span>} /><Row title="Total size" right={<span>{fmtSize(selItems.reduce((s, x) => s + x.size, 0))}</span>} />

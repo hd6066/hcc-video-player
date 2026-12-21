@@ -153,7 +153,7 @@ export function SelfTest() {
     ['Test: immersive mode (2 s)', async () => { await nativeShell.immersive({ on: true }); await sleep(2000); await nativeShell.immersive({ on: false }); return 'bars should have hidden for 2 s'; }],
     ['Test: biometric prompt', async () => { await nativeShell.biometricAuth({ title: 'HCC self-test' }); return 'authenticated'; }],
   ];
-  const report = () => `HCC self-test · ${new Date().toISOString()} · build ${APP_BUILD || 'dev'}\n` + rows.map((r) => `[${r.st.toUpperCase()}] ${r.name}${r.note ? ' — ' + r.note : ''}`).join('\n')
+  const report = (rs: R[] = rows) => `HCC self-test · ${new Date().toISOString()} · build ${APP_BUILD || 'dev'}\n` + rs.map((r) => `[${r.st.toUpperCase()}] ${r.name}${r.note ? ' — ' + r.note : ''}`).join('\n')
     + `\n\nPhone checklist\n` + CHECKS.map((c) => `[${(marks[c] ?? 'not tested').toUpperCase()}] ${c}`).join('\n');
   const copy = async () => {
     try { await navigator.clipboard.writeText(report()); toast('Report copied'); }
@@ -161,10 +161,32 @@ export function SelfTest() {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([report()], { type: 'text/plain' })); a.download = 'hcc-selftest.txt'; a.click(); toast('Clipboard blocked: downloaded as file');
     }
   };
+  const [auto, setAuto] = useState('');
+  /** One tap: all checks + every active test that needs no touch (biometric prompt is skipped), then the report is built and copied. */
+  const runEverything = async () => {
+    setBusy(true); setAuto(''); setRows([]);
+    let acc: R[] = [];
+    try { await runAll((r) => { acc = r; setRows(r); }); } catch (e) { acc = [...acc, { name: 'Checks', st: 'fail', note: String(e) }]; setRows(acc); }
+    for (const [name, fn] of tests) {
+      if (name.includes('biometric')) continue;
+      if (!native && !name.includes('playback')) continue;
+      setActive(name);
+      let r: R;
+      try { r = { name, st: 'pass', note: await fn() }; } catch (e) { r = { name, st: 'fail', note: String((e as Error)?.message ?? e) }; }
+      acc = [...acc.filter((y) => y.name !== name), r]; setRows(acc);
+    }
+    setActive('');
+    const text = report(acc);
+    setAuto(text);
+    try { await navigator.clipboard.writeText(text); toast('All tests done. Report copied: paste it to me'); } catch { toast('All tests done. Tap Copy below'); }
+    setBusy(false);
+  };
   const Icon = ({ s }: { s: St }) => s === 'pass' ? <Check size={16} className="text-emerald-400" /> : s === 'fail' ? <X size={16} className="text-red-400" /> : <Minus size={16} className="text-muted" />;
 
   return (
     <Screen title="Self-test">
+      <button disabled={busy} onClick={runEverything} className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-4 text-base font-bold text-white disabled:opacity-50"><Play size={18} />{busy ? (active ? `Testing: ${active.replace('Test: ', '')}` : 'Running…') : 'Run ALL tests (one tap)'}</button>
+      {auto && <div className="mb-3 rounded-2xl bg-surface p-3"><div className="mb-2 text-xs text-muted">Report is ready. Copy it and paste it in the chat.</div><textarea readOnly value={auto} className="h-40 w-full rounded-xl bg-surface2 p-2 text-[11px]" onFocus={(e) => e.currentTarget.select()} /><button onClick={() => { void navigator.clipboard.writeText(auto).then(() => toast('Report copied'), () => toast('Long-press the text to copy')); }} className="btn btn-primary mt-2 w-full"><Copy size={16} />Copy report</button></div>}
       <div className="flex gap-2">
         <button disabled={busy} onClick={run} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-semibold disabled:opacity-50"><Play size={16} />{busy ? 'Running…' : 'Run checks'}</button>
         <button onClick={copy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-surface py-3 text-sm font-semibold disabled:opacity-40"><Copy size={16} />Copy report</button>

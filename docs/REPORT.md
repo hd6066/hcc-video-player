@@ -332,3 +332,12 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 69: Better phone tests
 - Self-test: "web engine on 12 device videos" tests a mix of every extension plus biggest/smallest and prints one line per file (OK/BAD, extension, size, HTTP status, error code, ready state, time), then replays one good file through the Web Audio path the app uses (FX line) to see if that path is what breaks. Checklist is now 32 items (new key hcc.checklist2, old stale marks cleared): added items for phases 56-67.
+
+### Patch 70: Photos in Collections
+- Photos selection bar has a Collection button (same picker as videos). A Collection shows a Photos grid (tap opens the photo in the Photos screen via search, X removes it) and counts photos in its header. Photos are stored in the collection by key; nothing moves on the phone. Web-tested with 40 seeded photos: add 3, list, open, remove, zero console errors. Play all / Shuffle still use videos only.
+
+### Patch 71: Photo duplicates
+- New "Duplicates" filter in Photos: photos with the same file size and the same pixel size (2+). A banner shows how many sets, and "Select extra copies" selects everything except the oldest photo of each set so it can be trashed (Android shows its own confirmation). Look-alike by size/pixels, not by content, so two different photos can match rarely; always check before trashing. Web-tested with 7 seeded photos (2 sets, 3 extras selected, a same-size different-pixels photo excluded), zero console errors.
+
+### Patch 72: One-tap Self-test
+- Self-test has a green "Run ALL tests (one tap)" button: runs every check and every active test that needs no touch (background service, immersive, thumbnails, playback pipeline, web engine on 12 videos), skips the biometric prompt, builds the report, copies it to the clipboard and shows it in a box with a Copy button. The 32-item checklist still needs manual Pass/Fail (it covers things only a person can judge). Web-tested: report built (57 lines) and clipboard filled, zero console errors.
