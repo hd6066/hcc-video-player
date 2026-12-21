@@ -341,3 +341,6 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 72: One-tap Self-test
 - Self-test has a green "Run ALL tests (one tap)" button: runs every check and every active test that needs no touch (background service, immersive, thumbnails, playback pipeline, web engine on 12 videos), skips the biometric prompt, builds the report, copies it to the clipboard and shows it in a box with a Copy button. The 32-item checklist still needs manual Pass/Fail (it covers things only a person can judge). Web-tested: report built (57 lines) and clipboard filled, zero console errors.
+
+### Patch 73: Self-test wording
+- From the user's build-59 report: "Biometric", "Codec: MPEG-TS" and "Web: Media Session" showed FAIL although they are expected on this phone (no fingerprint set up, WebView limits). They now show n/a with the reason. The settings-flags row also prints engine and decoder.

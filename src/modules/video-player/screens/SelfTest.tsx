@@ -52,20 +52,20 @@ async function runAll(set: (r: R[]) => void) {
     try { const g = (await nativeShell.permissionState()).granted; add('Media permission', g ? 'pass' : 'fail', g ? 'granted' : 'not granted (Library > scan)'); } catch (e) { add('Media permission', 'fail', String(e)); }
     try { const sg = await nativeShell.apkSignatureCheck(); add('App signing key (SHA-256)', sg.installed ? 'info' : 'fail', sg.installed || 'could not read'); } catch { add('App signing key (SHA-256)', 'na', 'older native build'); }
     add('Picture-in-Picture supported', (await nativePipSupported()) ? 'pass' : 'fail');
-    add('Biometric available', (await biometricAvailable()) ? 'pass' : 'fail', 'needs a fingerprint/face enrolled');
+    add('Biometric available', (await biometricAvailable()) ? 'pass' : 'na', 'n/a = no fingerprint/face lock set up on this phone (not a bug)');
     add('Native Media3 player included', (await nativePlayerAvailable()) ? 'pass' : 'fail', 'fail = CI built the fallback without it');
   } else {
     for (const n of ['Media permission', 'Picture-in-Picture (native)', 'Biometric', 'Native Media3 player']) add(n, 'na', 'Android only');
   }
   const v = document.createElement('video');
-  for (const [n, m] of MIMES) { const r = v.canPlayType(m); add(`Codec: ${n}`, r ? 'pass' : 'fail', r || 'not supported by this WebView'); }
+  for (const [n, m] of MIMES) { const r = v.canPlayType(m); add(`Codec: ${n}`, r ? 'pass' : 'na', r || 'not in the web engine (the native player handles it)'); }
   const c = detectCaps();
   add('Web: MSE (HLS.js)', c.hlsMse ? 'pass' : 'fail'); add('Web: Web Audio (equalizer)', c.webAudio ? 'pass' : 'fail');
-  add('Web: Media Session', c.mediaSession ? 'pass' : 'fail'); add('Web: secure context', c.secureContext ? 'pass' : 'fail', c.secureContext ? '' : 'crypto/PIN may misbehave');
+  add('Web: Media Session', c.mediaSession ? 'pass' : 'na', c.mediaSession ? '' : 'WebView has none; the native player has its own lock-screen controls'); add('Web: secure context', c.secureContext ? 'pass' : 'fail', c.secureContext ? '' : 'crypto/PIN may misbehave');
   try { const e = await navigator.storage.estimate(); add('Storage', 'info', `${Math.round((e.usage ?? 0) / 1e6)} MB used of ${Math.round((e.quota ?? 0) / 1e6)} MB`); } catch { add('Storage', 'na'); }
   try { add('Database', 'info', `media ${await db.media.count()} · history ${await db.history.count()} · playlists ${await db.playlists.count()}`); } catch (e) { add('Database', 'fail', String(e)); }
   const s = getSettings();
-  add('Settings flags', 'info', `autoPip ${s.playback.autoPip} · nativeFallback ${s.playback.nativeFallback} · biometric ${s.security.biometric}`);
+  add('Settings flags', 'info', `engine ${s.playback.engine} · decoder ${s.playback.decoder} · autoPip ${s.playback.autoPip} · nativeFallback ${s.playback.nativeFallback} · biometric ${s.security.biometric}`);
   return out;
 }
 
