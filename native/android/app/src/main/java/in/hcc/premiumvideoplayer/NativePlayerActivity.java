@@ -355,6 +355,7 @@ public class NativePlayerActivity extends Activity {
             muteChip.setText(muted ? "Unmute" : "Mute");
         });
         row.addView(muteChip, cp);
+        row.addView(chip("Sub delay", v -> showSubDelay()), cp);
         row.addView(chip("Audio FX", v -> showAudioFx()), cp);
         row.addView(chip("Info", v -> showInfo()), cp);
         bar2.addView(row);
@@ -891,6 +892,13 @@ public class NativePlayerActivity extends Activity {
                     if (o != null) speedByIdx.put(o.optInt("i", 0), (float) o.optDouble("v", 1.0));
                 }
             }
+            JSONArray sdl = studyIn.optJSONArray("subDelay");
+            if (sdl != null) {
+                for (int k = 0; k < sdl.length(); k++) {
+                    JSONObject o = sdl.optJSONObject(k);
+                    if (o != null) subDelayByIdx.put(o.optInt("i", 0), o.optLong("v", 0L));
+                }
+            }
             JSONArray ab = studyIn.optJSONArray("ab");
             if (ab != null) {
                 for (int k = 0; k < ab.length(); k++) {
@@ -936,6 +944,8 @@ public class NativePlayerActivity extends Activity {
         autoSkipDone = -1;
         autoOutroDone = -1;
         closePreview();
+        Long sdv = subDelayByIdx.get(idx);
+        if (sdv != null && sdv.longValue() != 0L && !subShifted.contains(idx)) applySubDelay(idx, sdv.longValue());
     }
 
     private void saveItemState(int idx) {
@@ -957,6 +967,14 @@ public class NativePlayerActivity extends Activity {
                 o.put("k", "speed");
                 o.put("i", i.intValue());
                 o.put("v", v.doubleValue());
+                studyOut.add(o.toString());
+            }
+            for (Integer i : subDelayTouched) {
+                Long v = subDelayByIdx.get(i);
+                JSONObject o = new JSONObject();
+                o.put("k", "subdelay");
+                o.put("i", i.intValue());
+                o.put("v", v == null ? 0L : v.longValue());
                 studyOut.add(o.toString());
             }
             for (Integer i : abTouched) {
@@ -1247,6 +1265,137 @@ public class NativePlayerActivity extends Activity {
             startActivityForResult(i, REQ_SUB);
         } catch (Exception e) {
             Toast.makeText(this, "No file picker found", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+
+    /* ---- subtitle delay: external .srt/.vtt files are rewritten with shifted times (embedded subtitles cannot be shifted) ---- */
+    private final java.util.HashMap<Integer, Long> subDelayByIdx = new java.util.HashMap<>();
+    private final java.util.HashSet<Integer> subDelayTouched = new java.util.HashSet<>();
+    private final java.util.HashSet<Integer> subShifted = new java.util.HashSet<>();
+
+    private static String shiftLine(String line, long delta) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})([.,])(\\d{3})").matcher(line);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            long h = m.group(1) == null ? 0L : Long.parseLong(m.group(1));
+            long ms = ((h * 60L + Long.parseLong(m.group(2))) * 60L + Long.parseLong(m.group(3))) * 1000L + Long.parseLong(m.group(5)) + delta;
+            if (ms < 0L) ms = 0L;
+            String rep = String.format(java.util.Locale.US, "%02d:%02d:%02d%s%03d", ms / 3600000L, (ms / 60000L) % 60L, (ms / 1000L) % 60L, m.group(4), ms % 1000L);
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(rep));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** Sources for this video: subtitles loaded from the app's saved list or added in this session. */
+    private ArrayList<String[]> subSources(int idx) {
+        ArrayList<String[]> out = new ArrayList<>();
+        for (int k = 0; k < subsIn.length(); k++) {
+            JSONObject o = subsIn.optJSONObject(k);
+            if (o != null && o.optInt("i", -1) == idx) out.add(new String[]{o.optString("uri", ""), o.optString("name", "")});
+        }
+        for (String m : subsOut) {
+            String[] p = m.split("\\|", 3);
+            if (p.length == 3 && p[0].equals(String.valueOf(idx))) out.add(new String[]{p[1], p[2]});
+        }
+        return out;
+    }
+
+    /** Rebuilds this video's external subtitles shifted by delayMs. Returns false when there is nothing that can be shifted. */
+    private boolean applySubDelay(int idx, long delayMs) {
+        if (player == null) return false;
+        ArrayList<String[]> src = subSources(idx);
+        if (src.isEmpty()) return false;
+        MediaItem cur = player.getMediaItemAt(idx);
+        List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
+        int n = 0;
+        for (String[] sr : src) {
+            String name = sr[1] == null ? "" : sr[1];
+            String low = name.toLowerCase();
+            try {
+                if (!(low.endsWith(".srt") || low.endsWith(".vtt") || low.isEmpty())) {
+                    subs.add(subConfig(Uri.parse(sr[0]), name));
+                    continue;
+                }
+                StringBuilder out = new StringBuilder();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(getContentResolver().openInputStream(Uri.parse(sr[0])), "UTF-8"))) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        out.append(ln.contains("-->") ? shiftLine(ln, delayMs) : ln).append('\n');
+                    }
+                }
+                java.io.File f = new java.io.File(getCacheDir(), "hccsub_" + idx + "_" + (n++) + (low.endsWith(".vtt") ? ".vtt" : ".srt"));
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(f)) {
+                    fo.write(out.toString().getBytes("UTF-8"));
+                }
+                subs.add(subConfig(Uri.fromFile(f), name.isEmpty() ? "subtitle.srt" : name));
+            } catch (Exception e) {
+                subs.add(subConfig(Uri.parse(sr[0]), name));
+            }
+        }
+        long pos = player.getCurrentPosition();
+        boolean cursor = idx == player.getCurrentMediaItemIndex();
+        subShifted.add(idx);
+        player.replaceMediaItem(idx, cur.buildUpon().setSubtitleConfigurations(subs).build());
+        if (cursor) player.seekTo(idx, pos);
+        return true;
+    }
+
+    private void showSubDelay() {
+        if (player == null) return;
+        final int idx = player.getCurrentMediaItemIndex();
+        if (subSources(idx).isEmpty()) {
+            Toast.makeText(this, "Add an .srt or .vtt file with Sub+ first. Subtitles inside the video file cannot be shifted.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Long cv = subDelayByIdx.get(idx);
+        final long[] cur = {cv == null ? 0L : cv.longValue()};
+        final TextView label = new TextView(this);
+        label.setTextSize(20);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, dp(12), 0, dp(12));
+        final Runnable show = () -> label.setText((cur[0] > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", cur[0] / 1000.0) + " s");
+        show.run();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        final long[] steps = {-1000L, -100L, 100L, 1000L};
+        final String[] names = {"-1 s", "-0.1 s", "+0.1 s", "+1 s"};
+        for (int k = 0; k < 4; k++) {
+            final long st = steps[k];
+            android.widget.Button b = new android.widget.Button(this);
+            b.setText(names[k]);
+            b.setOnClickListener(v -> {
+                cur[0] = Math.max(-30000L, Math.min(30000L, cur[0] + st));
+                show.run();
+            });
+            row.addView(b);
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(8), dp(16), dp(8));
+        col.addView(label);
+        col.addView(row);
+        TextView hint = new TextView(this);
+        hint.setText("Plus = subtitles appear later. Applied when you tap Apply.");
+        col.addView(hint);
+        try {
+            new android.app.AlertDialog.Builder(this).setTitle("Subtitle delay").setView(col)
+                .setPositiveButton("Apply", (dlg, w) -> {
+                    subDelayByIdx.put(idx, cur[0]);
+                    subDelayTouched.add(idx);
+                    if (applySubDelay(idx, cur[0])) showHud("Subtitle delay " + (cur[0] > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", cur[0] / 1000.0) + " s");
+                })
+                .setNeutralButton("Reset", (dlg, w) -> {
+                    subDelayByIdx.put(idx, 0L);
+                    subDelayTouched.add(idx);
+                    applySubDelay(idx, 0L);
+                    showHud("Subtitle delay reset");
+                })
+                .setNegativeButton("Cancel", null).show();
+        } catch (Exception ignored) {
+            // activity closing
         }
     }
 

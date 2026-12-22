@@ -367,3 +367,7 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 
 ### Patch 77: Compile fix
 - CI error: "variable ss is already defined in method openNative" in HccMediaStorePlugin (my new extras reused the name of an existing local). Renamed the new locals (seekStepV, speedDefV, autoSkipV, studyArr). Because this is core app code, the fallback build failed too; the whole build was red.
+
+### Patch 78: Subtitle delay in the native player
+- CI for Patches 73-77 confirmed green with "Built with the native Media3 player."
+- New "Sub delay" chip: -1 s / -0.1 s / +0.1 s / +1 s, Apply / Reset (limit 30 s). The external .srt/.vtt files added with Sub+ (or saved for the video) are rewritten into the app cache with shifted times and reloaded at the same position. The delay is saved per video (db.perVideo.subDelay, the same field the web player uses) and re-applied next time. Limits: embedded subtitles and .ass/.ssa files cannot be shifted. Audio delay is still not available in native (no safe Media3 API). Java parse-checked; real compile is in CI.
