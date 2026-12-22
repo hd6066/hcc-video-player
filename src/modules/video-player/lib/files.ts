@@ -244,13 +244,19 @@ export async function moveToPrivate(keys: string[], toPrivate = true): Promise<n
       if (!blob) { toast(`Could not read ${m.name}`); continue; }
       await db.blobs.put({ key: k, blob }); await db.handles.delete(k);
     }
-    await db.media.update(k, { private: 1, stored: m.source === 'url' ? 0 : 1 });
+    await db.media.update(k, m.source === 'mediastore' ? { private: 1 } : { private: 1, stored: m.source === 'url' ? 0 : 1 });
     n++;
   }
+  // resume points and play history of these files must vanish from Continue watching / Recent outside the Vault too
+  await db.positions.where('key').anyOf(keys).modify({ private: 1 });
+  await db.history.where('key').anyOf(keys).modify({ private: 1 });
   return n;
 }
 
-export async function moveOutOfPrivate(keys: string[]) { await db.media.where('key').anyOf(keys).modify({ private: 0 }); }
+export async function moveOutOfPrivate(keys: string[]) {
+  await db.media.where('key').anyOf(keys).modify({ private: 0 });
+  await db.positions.where('key').anyOf(keys).modify({ private: 0 }); // resume points come back; the private play history stays private
+}
 
 // --- thumbnail object-URL cache (LRU) ---
 const urlCache = new Map<string, string>();

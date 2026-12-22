@@ -29,8 +29,15 @@ public class HccPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getStringExtra("action") : null;
         if (action != null) {
-            // Notification button pressed: pass to the web player.
-            HccMediaStorePlugin.dispatchBgAction(action);
+            // Notification button pressed: the native player takes it if it is open, otherwise the web player.
+            boolean handled = false;
+            try {
+                Object r = Class.forName("in.hcc.premiumvideoplayer.NativePlayerActivity").getMethod("handleBgAction", String.class).invoke(null, action);
+                handled = r instanceof Boolean && ((Boolean) r).booleanValue();
+            } catch (Throwable ignored) {
+                // native player not in this build
+            }
+            if (!handled) HccMediaStorePlugin.dispatchBgAction(action);
             return START_NOT_STICKY;
         }
         String title = intent != null ? intent.getStringExtra("title") : null;
@@ -41,7 +48,16 @@ public class HccPlaybackService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
         }
-        Intent open = new Intent(this, MainActivity.class);
+        Class<?> openCls = MainActivity.class;
+        String target = intent != null ? intent.getStringExtra("target") : null;
+        if (target != null) {
+            try {
+                openCls = Class.forName(target);
+            } catch (Throwable ignored) {
+                // keep MainActivity
+            }
+        }
+        Intent open = new Intent(this, openCls);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);

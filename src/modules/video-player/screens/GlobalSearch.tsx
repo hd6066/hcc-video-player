@@ -20,7 +20,7 @@ export function GlobalSearch() {
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
   const cols = useLiveQuery(() => db.collections.toArray(), [], []);
   const marks = useLiveQuery(() => db.bookmarks.toArray(), [], []);
-  const imgs = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
+  const imgs = useLiveQuery(async () => (await db.images.toArray()).filter((i) => i.vault !== 1), [], [] as ImageItem[]);
   const notes = useLiveQuery(() => db.notes.toArray(), [], []);
   const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const r = useMemo(() => {

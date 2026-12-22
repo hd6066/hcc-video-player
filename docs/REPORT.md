@@ -1,9 +1,9 @@
 # Implementation Report
 
-Status date: 2026-12-20, Patch 67 (summary sections refreshed in Patch 68). Everything below marked "web" was verified in headless Chrome only. Everything marked "native" is Android Java code that is built by CI but has NOT been confirmed on a real phone unless the user has said so.
+Status date: 2026-12-20, Patch 67 (summary sections refreshed in Patch 68 and 80). Everything below marked "web" was verified in headless Chrome only. Everything marked "native" is Android Java code that is built by CI but has NOT been confirmed on a real phone unless the user has said so.
 
 ## Implemented Features
-- Library and file management: Group by chooser (Layers button): name (episodes and numbered lectures in order), watch status, date, resolution, duration, file size, format, orientation, source, or none, import (picker), Android device scan of all videos and music (native, MediaStore), thumbnails (cached), folders, search, sort, grid/list, favorites, recent, continue watching, multi-select, rename/move/remove (library only), duplicate detection, hidden folders, private folder, paged list rendering.
+- Library and file management: Group by chooser (Layers button): name (episodes and numbered lectures in order), watch status, date, resolution, duration, file size, format, orientation, source, or none, import (picker), Android device scan of all videos and music (native, MediaStore), thumbnails (cached), folders, search, sort, grid/list, favorites, recent, continue watching, multi-select, rename/move/remove (library only), duplicate detection, hidden folders (listed in a box on Folders), Vault (per-folder private space for videos, audio and photos), paged list rendering.
 - Playback (web engine): MP4/H.264, WebM, HLS, DASH, speed 0.25x-4x (per video and default), A-B repeat, loops, sleep timer, resume, per-video settings, frame step, double-tap and gesture controls (customisable), aspect/zoom/rotate, brightness, orientation lock (Android: auto follows the video), immersive fullscreen (native).
 - Audio: track selection, delay, equalizer, bass, gain, visualizer, audio-only mode, music library.
 - Subtitles: SRT, VTT, ASS/SSA (text and timing only), external files, auto-match when picked with the video, delay, style, position, language default.
@@ -14,6 +14,7 @@ Status date: 2026-12-20, Patch 67 (summary sections refreshed in Patch 68). Ever
 - Educational mode: notes, bookmarks, chapters, doubts, quiz with pop-up, formulas, PDF attachments, teacher comments (local), completion and analytics, revision playlist.
 - AI (optional): summary, transcript search, ask, chapters, subtitle translation via a backend function you deploy yourself.
 - Backup/restore of settings and playlists, custom themes, playback profiles.
+- Phases 68-79: native player now has the web player's study tools (Study chip: bookmark / note / doubt / formula, pop quiz, per-video speed, A-B memory, intro and outro skip, learning time), frame step, loop, mute, equalizer / bass / volume boost, video info, swipe seek, seek preview picture, subtitle delay for .srt/.vtt, gestures from Settings, default speed/aspect/loop, and background audio with notification buttons; Photos in Collections, photo duplicates, one-tap Self-test, one-time switch to the native engine.
 - Phases 48-67: one player (native Media3 for everything it can reach, web engine for the rest); manual hardware/software decoder choice and a decoder table for this phone; DLNA "TV" casting and system Cast panel (framework-only, TV-tested by nobody yet); lock-screen Media Session; YouTube links via the official embed; Photos section (scan, filters, Group by, albums, select/move/rename/trash/favourite/share, viewer with pinch zoom, slideshow, view-only rotate); native player extras (own seek bar, A-B, bookmarks, external subtitles, app subtitle style, error dialog); notification buttons (Previous / Play-Pause / Next); Self-test with a 20-item phone checklist; first-run welcome card; Share for photos and videos.
 - Later phases (23-47): Dashboard with goals, achievements and insights; auto-PiP over other apps; Back-button state memory; native overlay controls; real rename and real Move of device files (MediaStore); selection Info, Smart select, Collections (files + playlists) and Smart Collections; folder selection; Grid/List/Cards views for files, groups and folders; videos inside ZIP files; "Open with HCC Player" from other apps and "Open in another app" from the library; Global search; settings search; premium Home and navigation polish.
 
@@ -37,7 +38,7 @@ Two engines. Native Media3 (default on Android): MP4, MKV, WebM, TS, MOV, 3GP an
 - Google Cast SDK sender (Chromecast app-to-TV): not built. DLNA and the system Cast panel exist but are untested with a real TV
 - System-wide floating player over other apps (needs draw-over-apps permission); virtualizer
 - Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
-- Native player has no notes, quiz or learning tools, and does not apply the subtitle font family
+- Native player: no audio delay (no safe Media3 API), embedded / .ass subtitles cannot be delay-shifted, no teacher comment editing, no Ask-AI, no PDF notes export (notes are in the app); subtitle font family not applied
 - Photo rotate is view-only (not saved to the file); no photo editing
 - Speech-to-text, cloud sync, teacher-to-student sharing
 - Study Hub and Smart Quiz: adapter only (integration/hccBridge.ts, quizzes export as hcc-quiz-v1 JSON)
@@ -58,7 +59,7 @@ Two engines. Native Media3 (default on Android): MP4, MKV, WebM, TS, MOV, 3GP an
 2. Phone tests of everything under "Never tested on a phone" above.
 3. Deploy the AI function (Supabase secrets are yours) and test with a real provider.
 4. Real Study Hub / Smart Quiz bridge; cloud sync and teacher-to-student sharing.
-5. Native player: notes, quiz and learning tools; saving photo rotation.
+5. Saving photo rotation; audio delay in native (needs a custom audio renderer).
 6. Signed release build, app name/icon/splash polish; low-end and large-file testing.
 
 ## Patch log
@@ -371,3 +372,18 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 ### Patch 78: Subtitle delay in the native player
 - CI for Patches 73-77 confirmed green with "Built with the native Media3 player."
 - New "Sub delay" chip: -1 s / -0.1 s / +0.1 s / +1 s, Apply / Reset (limit 30 s). The external .srt/.vtt files added with Sub+ (or saved for the video) are rewritten into the app cache with shifted times and reloaded at the same position. The delay is saved per video (db.perVideo.subDelay, the same field the web player uses) and re-applied next time. Limits: embedded subtitles and .ass/.ssa files cannot be shifted. Audio delay is still not available in native (no safe Media3 API). Java parse-checked; real compile is in CI.
+
+### Patch 79: Background audio in the native player
+- With Settings > Background audio ON, the native player no longer pauses when the screen turns off or you leave the app: audio keeps playing through the foreground media service, with a notification (Previous / Play-Pause / Next) that controls the native player (service calls NativePlayerActivity.handleBgAction by reflection, so the fallback build still compiles). Tapping the notification returns to the player. The service stops when the player closes. With the setting OFF the old behaviour (pause on leave, Picture-in-Picture on Home) is unchanged. Not tested on a phone; Android 13+ needs the notification permission for the notification to be visible (playback itself works without it).
+
+### Patch 80: Checklist and report refresh
+- Self-test checklist is now 43 items (key hcc.checklist3, so old marks reset) with the phase 75-79 native features, Photos duplicates / collections and skip intro/outro. REPORT summary sections updated for phases 68-79. No app logic changed.
+
+### Patch 81: Vault and Hidden folders
+- Problem: hidden folders vanished and could not be found again; the old Private folder worked per file, not per folder.
+- Hidden folders: Folders screen now has a "Hidden folders (N)" box at the top. Each hidden folder shows its file count with Open (shows its files), Unhide and Vault buttons. Opening a folder directly (`/videos?f=...`) works even if it is hidden. The hide message tells where to find them. Hidden folders are still only hidden in Videos/Folders; the box says so.
+- Vault (the Private folder, now premium and per folder): Home tile "Vault" (route /private). PIN gate (same PIN as app lock). Tabs Videos / Audio / Photos with counts. Folder cards (list or grid) with file count and size; tap opens the folder (Play all, select, Move out, Delete, Move folder out). "Add folders to Vault" sheet lists every video folder, audio folder and photo album with counts and checkboxes; one tap moves whole folders. Photos tab opens the Vault photo viewer (`/images?vault=1`, all Photos tools work there, "Move out" instead of "Vault"). Folders screen and Library selection bars have a Vault button too (needs a PIN to exist; no unlock needed to add).
+- Gone from outside the Vault: Library, Folders, Home (Continue watching, Recent, Favorites), Search, Playlists, Collections, Photos and photo Collections. Resume points and play history of moved files are flagged private so they vanish too; moving out brings resume points back (history stays private).
+- The Vault auto-locks on leaving the screen (not when playing a Vault video or opening Vault photos), when the app goes to the background, and with the Lock button.
+- Honest limits: on Android, device files are NOT moved or deleted; they stay visible to the Gallery and file apps (the app only hides them inside itself). Files picked on the web are copied into app storage. Nothing is encrypted on disk; no screenshot blocking claimed. Real hiding from other apps would need the files to be moved into the app's private folder (not done).
+- DB: one optional field `vault` on photos (no schema/version change). Web-tested: hide, Hidden folders box, Open/Unhide/Vault, PIN create, add folders and albums, Vault folder open, Vault photos, outside lists empty, auto-lock, move out. No native changes in this patch.

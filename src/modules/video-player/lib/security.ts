@@ -66,3 +66,9 @@ export function useSecurity() {
   const v = useSyncExternalStore((cb) => { ls.add(cb); return () => ls.delete(cb); }, () => (privateUnlocked ? 1 : 0) | (appLocked ? 2 : 0));
   return { privateUnlocked: !!(v & 1), appLocked: !!(v & 2) };
 }
+
+/** True when files can be put into the Vault (a PIN exists). Adding needs no unlock, because it shows nothing; opening the Vault does. */
+export function vaultReady(nav: (to: string) => void, toast: (m: string) => void): boolean {
+  if (!hasPin()) { toast('Create a PIN in the Vault first'); nav('/private'); return false; }
+  return true;
+}

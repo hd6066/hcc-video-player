@@ -572,6 +572,8 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("autoSkip", autoSkipV != null && autoSkipV.booleanValue());
             i.putExtra("skipsIn", call.getString("skipsIn", ""));
             i.putExtra("studyIn", call.getString("studyIn", ""));
+            Boolean bgAudioV = call.getBoolean("bgAudio", false);
+            i.putExtra("bgAudio", bgAudioV != null && bgAudioV.booleanValue());
             JSArray qa = call.getArray("queue");
             if (qa != null && qa.length() > 0) {
                 int n = qa.length();

@@ -73,7 +73,7 @@ export function CollectionDetail({ id }: { id: number }) {
   const col = useLiveQuery(() => db.collections.get(id), [id]);
   const media = useLiveQuery(() => db.media.where('private').equals(0).toArray(), [], [] as MediaItem[]);
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
-  const imgs = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
+  const imgs = useLiveQuery(async () => (await db.images.toArray()).filter((i) => i.vault !== 1), [], [] as ImageItem[]);
   const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const [adding, setAdding] = useState<null | 'files' | 'lists'>(null);
   const [find, setFind] = useState('');

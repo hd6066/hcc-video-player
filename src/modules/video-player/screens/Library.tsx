@@ -89,7 +89,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
 
   const items = useMemo(() => {
     let l = (raw ?? []).filter((m) => !m.private && (!kind || m.kind === kind));
-    if (!lib.showHidden) l = l.filter((m) => !lib.hiddenFolders.includes(m.folder));
+    if (!lib.showHidden && !folder) l = l.filter((m) => !lib.hiddenFolders.includes(m.folder));
     if (folder) l = l.filter((m) => m.folder === folder);
     if (search) l = l.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()));
     if (mode === 'all' || mode === 'favorites') {
@@ -192,9 +192,8 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>
           <button aria-label="Move to private" onClick={async () => {
             if (!cfg.admin.features.privateFolder) return toast('Private folder is disabled by admin');
-            if (!hasPin()) { toast('Create a PIN in the Private tab first'); return nav('/private'); }
-            if (!sec.privateUnlocked) { toast('Unlock the Private tab first'); return nav('/private'); }
-            const n = await moveToPrivate(keys, true); toast(`${n} moved to Private (copied into app storage; the original file stays where it was)`, 5000); clear();
+            if (!hasPin()) { toast('Create a PIN in the Vault first'); return nav('/private'); }
+            const n = await moveToPrivate(keys, true); toast(`${n} moved to the Vault. Open it from Home; the original file on the phone stays where it was.`, 5000); clear();
           }}><Lock size={20} /></button>
           {keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
           {keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}

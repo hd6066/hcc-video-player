@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap, LayoutDashboard, Folders, FileArchive, Search as SearchIcon, PlaySquare, Image as ImageIcon } from 'lucide-react';
+import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, Music, PlayCircle, Download, GraduationCap, LayoutDashboard, Folders, FileArchive, Search as SearchIcon, PlaySquare, Image as ImageIcon, Lock } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
@@ -40,12 +40,12 @@ export default function Home() {
   const cfg = useSettings();
   const cont = useLiveQuery(async () => {
     const p = (await db.positions.where('completed').equals(0).and((r) => r.position > 5 && !r.private).toArray()).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
-    return (await db.media.bulkGet(p.map((x) => x.key))).filter(Boolean) as MediaItem[];
+    return ((await db.media.bulkGet(p.map((x) => x.key))).filter(Boolean) as MediaItem[]).filter((m) => !m.private);
   }, [], [] as MediaItem[]);
   const recent = useLiveQuery(async () => {
     const h = await db.history.where('private').equals(0).reverse().sortBy('at');
     const keys = [...new Set(h.map((r) => r.key))].slice(0, 12);
-    return (await db.media.bulkGet(keys)).filter(Boolean) as MediaItem[];
+    return ((await db.media.bulkGet(keys)).filter(Boolean) as MediaItem[]).filter((m) => !m.private);
   }, [], [] as MediaItem[]);
   const favs = useLiveQuery(() => db.media.where('favorite').equals(1).and((m) => !m.private).limit(12).toArray(), [], [] as MediaItem[]);
   const total = useLiveQuery(() => db.media.where('private').equals(0).count(), [], 0);
@@ -98,6 +98,7 @@ export default function Home() {
         {tile(<Music />, 'Audio', () => nav('/audio'))}
         {tile(<ListMusic />, 'Playlists', () => nav('/playlists'))}
         {tile(<ImageIcon />, 'Photos', () => nav('/images'))}
+        {cfg.admin.features.privateFolder && tile(<Lock />, 'Vault', () => nav('/private'))}
         {tile(<PlaySquare />, 'YouTube', () => nav('/youtube'))}
         {tile(<SearchIcon />, 'Search', () => nav('/search'))}
         {tile(<Folders />, 'Collections', () => nav('/collections'))}

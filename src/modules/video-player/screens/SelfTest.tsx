@@ -79,9 +79,12 @@ const CHECKS = [
   'Native player: seek bar can be dragged (MKV)', 'Native player: A-B chip loops a section', 'Native player: Marks chip saves a bookmark', 'Native player: Sub+ loads a .srt',
   'Native player: subtitle colour/size follow Settings', 'Notification: Pause / Next / Previous buttons work', 'Share: photos open the share sheet', 'Share: videos open the share sheet',
   'Photo viewer: pinch zoom and pan', 'Photo viewer: slideshow and rotate', 'Backup then Restore keeps favourite photos', 'YouTube link plays in the app',
+  'Native player: swipe left/right on the picture seeks', 'Native player: Frame, Loop, Mute, Info chips', 'Native player: Audio FX equalizer changes the sound', 'Native player: Study chip saves note / doubt / formula',
+  'Native player: pop quiz appears at its time', 'Native player: speed and A-B are remembered per video', 'Native player: Sub delay shifts an .srt', 'Native player: audio continues with screen off (Background audio ON)',
+  'Photos: Duplicates filter and Select extra copies', 'Photos: add to Collection', 'Skip intro / outro button appears',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
-const CK = 'hcc.checklist2';
+const CK = 'hcc.checklist3';
 function loadMarks(): Record<string, Mark> { try { return JSON.parse(localStorage.getItem(CK) ?? '{}'); } catch { return {}; } }
 
 /** Plays ONE device video in a plain <video> and reports what the WebView does. */

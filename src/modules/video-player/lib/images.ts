@@ -25,7 +25,7 @@ export function scanImages(interactive: boolean): Promise<ImgScan | null> {
       let added = 0;
       const rows: ImageItem[] = items.map((i, n) => {
         if (!old[n]) added++;
-        return { key: keys[n], name: i.name, ext: extOf(i.name), size: i.size, width: i.width, height: i.height, lastModified: i.modified, addedAt: i.added, folder: i.folder || 'Pictures', mime: i.mime, url: imgUrl(i.id), thumb: imgThumb(i.id), favorite: old[n]?.favorite ?? 0 };
+        return { key: keys[n], name: i.name, ext: extOf(i.name), size: i.size, width: i.width, height: i.height, lastModified: i.modified, addedAt: i.added, folder: i.folder || 'Pictures', mime: i.mime, url: imgUrl(i.id), thumb: imgThumb(i.id), favorite: old[n]?.favorite ?? 0, vault: old[n]?.vault ?? 0 };
       });
       await db.images.bulkPut(rows);
       await applyPendingFavs();

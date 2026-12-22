@@ -153,7 +153,7 @@ export function VideoPlayerApp() {
       if (!st.key) t = window.setTimeout(() => { if (!player.getState().key) replace('/'); }, 2500); // open() is async; allow it to start
       else if (st.mode !== 'full') player.setMode('full');
     } else if (st.mode === 'full') player.setMode('mini');
-    if (path !== '/private') lockPrivate();
+    if (path !== '/private' && path !== '/play' && !(path === '/images' && location.hash.includes('vault=1'))) lockPrivate();
     return () => clearTimeout(t);
   }, [path, st.key, st.mode]);
 

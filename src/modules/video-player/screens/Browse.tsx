@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus } from 'lucide-react';
+import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus, Lock } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { nav, q, useBackGuard, useRoute } from '../lib/router';
-import { findDuplicates, removeMedia } from '../lib/files';
+import { findDuplicates, moveToPrivate, removeMedia } from '../lib/files';
+import { vaultReady } from '../lib/security';
 import { player, usePlayer } from '../engine/player';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
@@ -45,6 +46,7 @@ export function Folders() {
       ? <div className="flex items-center gap-1"><span className="mr-1 text-xs text-muted">{sel.size}</span><button className="chip" onClick={() => setSel(new Set(visible.map(([f]) => f)))}>All</button><button aria-label="Cancel" className="rounded-full bg-surface p-2" onClick={off}><X size={18} /></button></div>
       : <button aria-label="Select folders" className="rounded-full bg-surface p-2" onClick={() => setMode(true)}><ListChecks size={18} /></button>}>
       <div className="mb-3 flex flex-wrap gap-2">{([['name', 'A-Z'], ['size', 'Biggest'], ['count', 'Most files'], ['newest', 'Newest']] as const).map(([v, l]) => <button key={v} className={`chip ${fsort === v ? 'chip-on' : ''}`} onClick={() => setFsort(v)}>{l}</button>)}</div>
+      {lib.hiddenFolders.length > 0 && <HiddenFolders names={lib.hiddenFolders} groups={groups} unhide={hide} />}
       <Section>
         <ToggleRow title="Show hidden folders" checked={lib.showHidden} onChange={(v) => patchSettings({ library: { showHidden: v } })} />
       </Section>
@@ -95,7 +97,8 @@ export function Folders() {
           <button aria-label="Move folders" disabled={!files.length} onClick={() => setMv(true)}><FolderInput size={20} /></button>
           <button aria-label="Add to Collection" disabled={!files.length} onClick={() => setCol(true)}><FolderPlus size={20} /></button>
           <button aria-label="Add to playlist" disabled={!files.length} onClick={() => setPl(true)}><ListMusic size={20} /></button>
-          <button aria-label="Hide folders" disabled={!sel.size} onClick={() => { patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...sel])] } }); toast(`${sel.size} folder(s) hidden. Show via "Show hidden folders"`); off(); }}><EyeOff size={20} /></button>
+          <button aria-label="Move folders to Vault" disabled={!sel.size} onClick={async () => { if (!vaultReady(nav, toast)) return; const n = await moveToPrivate(keys, true); toast(`${sel.size} folder(s), ${n} files moved to the Vault. They are hidden everywhere in the app; open the Vault from Home.`, 6000); off(); }}><Lock size={20} /></button>
+          <button aria-label="Hide folders" disabled={!sel.size} onClick={() => { patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...sel])] } }); toast(`${sel.size} folder(s) hidden. See them under "Hidden folders" at the top of this screen`, 5000); off(); }}><EyeOff size={20} /></button>
         </div>)}
       <SelectionInfo open={info} onClose={() => setInfo(false)} items={files} />
       <MoveSheet open={mv} onClose={() => { setMv(false); off(); }} keys={keys} />
@@ -140,7 +143,7 @@ export function Playlists() {
 export function PlaylistDetail() {
   const id = Number(useRoute().parts[1]);
   const pl = useLiveQuery(() => db.playlists.get(id), [id]);
-  const items = useLiveQuery(async () => (pl ? ((await db.media.bulkGet(pl.keys)).filter(Boolean) as MediaItem[]) : []), [pl], [] as MediaItem[]);
+  const items = useLiveQuery(async () => (pl ? ((await db.media.bulkGet(pl.keys)).filter((m) => !!m && !m.private) as MediaItem[]) : []), [pl], [] as MediaItem[]);
   const lib = useSettings().library;
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState('');
@@ -226,4 +229,26 @@ export function Duplicates() {
         </Section>))}
     </Screen>
   );
+}
+
+/** Where hidden folders go: listed here with the number of files, and one tap to bring them back or lock them in the Vault. */
+function HiddenFolders({ names, groups, unhide }: { names: string[]; groups: [string, MediaItem[]][]; unhide: (f: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const count = (f: string) => groups.find(([g]) => g === f)?.[1].length ?? 0;
+  return (
+    <div className="mb-3 rounded-2xl bg-surface">
+      <button className="flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => setOpen((v) => !v)}>
+        <span className="flex items-center gap-2 text-sm font-medium"><EyeOff size={16} />Hidden folders ({names.length})</span><span className="text-xs text-muted">{open ? 'Close' : 'Open'}</span>
+      </button>
+      {open && <div className="space-y-2 px-3 pb-3">
+        {names.map((f) => (
+          <div key={f} className="flex items-center gap-2 rounded-xl bg-surface2 p-2.5">
+            <div className="min-w-0 flex-1"><div className="truncate text-sm">{f}</div><div className="text-xs text-muted">{count(f)} files</div></div>
+            <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => nav(`/videos?f=${q(f)}`)}>Open</button>
+            <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => unhide(f)}>Unhide</button>
+            <button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={async () => { if (!vaultReady(nav, toast)) return; const n = await moveToPrivate((groups.find(([g]) => g === f)?.[1] ?? []).map((m) => m.key), true); unhide(f); toast(`${n} files moved to the Vault`); }}><Lock size={12} /> Vault</button>
+          </div>))}
+        <p className="px-1 text-[11px] text-muted">Hidden folders are only hidden in the Videos and Folders screens. For real privacy use the Vault: it needs a PIN and removes the files from every list in the app.</p>
+      </div>}
+    </div>);
 }

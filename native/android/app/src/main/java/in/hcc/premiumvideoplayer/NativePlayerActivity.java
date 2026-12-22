@@ -1540,6 +1540,8 @@ public class NativePlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        live = this;
+        bgAudio = getIntent().getBooleanExtra("bgAudio", false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new PlayerView(this);
         view.setShowSubtitleButton(true);
@@ -1585,6 +1587,11 @@ public class NativePlayerActivity extends Activity {
                 if (s.width > 0 && s.height > 0 && rotMode == 0) {
                     setRequestedOrientation(s.width >= s.height ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
                 }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean playing) {
+                updateBgService(playing);
             }
 
             @Override
@@ -1756,11 +1763,56 @@ public class NativePlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         // in PiP the activity is stopped on some devices while the window is still visible: keep playing
-        if (player != null && !inPipMode && !isInPictureInPictureMode()) player.pause();
+        if (player != null && !inPipMode && !isInPictureInPictureMode() && !(bgAudio && player.isPlaying())) player.pause();
+    }
+
+    /* ---- background audio: keeps playing with the screen off / after leaving, with notification buttons ---- */
+    private static NativePlayerActivity live;
+    private boolean bgAudio = false;
+    private boolean bgStarted = false;
+
+    private void updateBgService(boolean playing) {
+        if (!bgAudio || player == null) return;
+        try {
+            Intent i = new Intent(this, HccPlaybackService.class);
+            MediaItem cur = player.getCurrentMediaItem();
+            i.putExtra("title", cur != null && cur.mediaMetadata.title != null ? cur.mediaMetadata.title.toString() : "Playing");
+            i.putExtra("playing", playing);
+            i.putExtra("target", "in.hcc.premiumvideoplayer.NativePlayerActivity");
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+            bgStarted = true;
+        } catch (Exception ignored) {
+            // background audio is optional
+        }
+    }
+
+    /** Called by the notification buttons (through the service, by reflection so the build still works without this class). */
+    public static boolean handleBgAction(final String a) {
+        final NativePlayerActivity me = live;
+        if (me == null || me.player == null) return false;
+        me.ui.post(() -> {
+            if (me.player == null) return;
+            if ("toggle".equals(a)) {
+                if (me.player.isPlaying()) me.player.pause(); else me.player.play();
+            } else if ("next".equals(a)) {
+                if (me.player.hasNextMediaItem()) me.player.seekToNextMediaItem();
+            } else if ("prev".equals(a)) {
+                if (me.player.getCurrentPosition() > 3000 || !me.player.hasPreviousMediaItem()) me.player.seekTo(0L); else me.player.seekToPreviousMediaItem();
+            }
+        });
+        return true;
     }
 
     @Override
     protected void onDestroy() {
+        if (live == this) live = null;
+        if (bgStarted) {
+            try {
+                stopService(new Intent(this, HccPlaybackService.class));
+            } catch (Exception ignored) {
+                // service already stopped
+            }
+        }
         if (!finishing) finishWithResult();
         closePreview();
         try {

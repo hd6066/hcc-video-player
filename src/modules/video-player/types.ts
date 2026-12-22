@@ -52,4 +52,4 @@ export interface AiCacheRow { id: string; result: unknown; at: number }
 export interface Collection { id?: number; name: string; keys: string[]; playlistIds: number[]; createdAt: number }
 
 /** A photo / picture from the phone gallery (separate from videos so video filters and queries are untouched). */
-export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1 }
+export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1; vault?: 0 | 1 }

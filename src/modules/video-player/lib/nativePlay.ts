@@ -88,7 +88,7 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     });
     const t0 = Date.now();
     const pbs = getSettings().playback;
-    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
+    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, bgAudio: pbs.backgroundAudio, uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
     for (const mk of r.marks ?? []) {
       const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
       await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });

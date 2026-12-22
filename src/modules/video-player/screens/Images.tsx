@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Pause, Play, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink, Share2, RotateCw, Folders } from 'lucide-react';
+import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInput, Grid3X3, Heart, Layers, Pause, Play, Image as ImageIcon, Info, LayoutGrid, List, Pencil, RefreshCw, Search as SearchIcon, Trash2, X, ExternalLink, Share2, RotateCw, Folders, Lock, Unlock } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
-import { useBackGuard, useKept, useRoute } from '../lib/router';
+import { nav, replace, useBackGuard, useKept, useRoute } from '../lib/router';
+import { useSecurity, vaultReady } from '../lib/security';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
@@ -43,7 +44,10 @@ const mp = (i: ImageItem) => (i.width * i.height) / 1e6;
 
 /** Photos section: own library with filters (like the video one), albums, multi-select, viewer. */
 export function Images() {
-  const all = useLiveQuery(() => db.images.toArray(), [], [] as ImageItem[]);
+  const vaultMode = useRoute().query.get('vault') === '1';
+  const sec = useSecurity();
+  const all = useLiveQuery(async () => (await db.images.toArray()).filter((i) => (i.vault === 1) === vaultMode), [vaultMode], [] as ImageItem[]);
+  useEffect(() => { if (vaultMode && !sec.privateUnlocked) replace('/private'); }, [vaultMode, sec.privateUnlocked]);
   const [view, setView] = useKept<'grid' | 'list' | 'cards'>('img.view', 'grid');
   const [group, setGroup] = useKept<GroupBy>('img.group', 'none');
   const [filter, setFilter] = useKept<ImgFilter>('img.filter', 'all');
@@ -74,7 +78,7 @@ export function Images() {
   };
   useEffect(() => { if (native) void refresh(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const visible = useMemo(() => all.filter((i) => showHidden || !hidden.includes(i.folder)), [all, hidden, showHidden]);
+  const visible = useMemo(() => all.filter((i) => vaultMode || showHidden || !hidden.includes(i.folder)), [all, hidden, showHidden, vaultMode]);
   const dupSet = useMemo(() => new Set(dupGroups(visible).flat().map((i) => i.key)), [visible]);
   const base = useMemo(() => {
     const t = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -159,7 +163,7 @@ export function Images() {
   };
 
   return (
-    <Screen title={og ? og.title : 'Photos'} actions={<div className="flex items-center gap-0.5">{viewIcon('grid', Grid3X3, 'Grid view')}{viewIcon('list', List, 'List view')}{viewIcon('cards', LayoutGrid, 'Cards view')}
+    <Screen title={og ? og.title : vaultMode ? 'Vault photos' : 'Photos'} actions={<div className="flex items-center gap-0.5">{viewIcon('grid', Grid3X3, 'Grid view')}{viewIcon('list', List, 'List view')}{viewIcon('cards', LayoutGrid, 'Cards view')}
       {native && <button aria-label="Scan photos" onClick={() => refresh(true)} className="rounded-lg p-1.5 text-muted"><RefreshCw size={18} className={busy ? 'animate-spin' : ''} /></button>}</div>}>
       <div className="mb-2 flex gap-2">
         <div className="flex flex-1 items-center gap-2 rounded-xl bg-surface2 px-3"><SearchIcon size={16} className="text-muted" /><input className="h-10 flex-1 bg-transparent text-sm outline-none" placeholder="Search photos or albums" value={text} onChange={(e) => setText(e.target.value)} /></div>
@@ -184,7 +188,10 @@ export function Images() {
             [<FolderInput size={18} />, 'Move', () => setSheet('move'), native],
             [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && selKeys.length === 1],
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
-            [<Folders size={18} />, 'Collection', () => setColOpen(true), true],
+            vaultMode
+              ? [<Unlock size={18} />, 'Move out', async () => { await db.images.where('key').anyOf(selKeys).modify({ vault: 0 }); toast(`${selKeys.length} photo(s) moved out of the Vault`); clear(); }, true]
+              : [<Lock size={18} />, 'Vault', async () => { if (!vaultReady(nav, toast)) return; await db.images.where('key').anyOf(selKeys).modify({ vault: 1 }); toast(`${selKeys.length} photo(s) moved to the Vault. They are hidden everywhere in the app (the originals stay in your phone gallery).`, 5000); clear(); }, true],
+            ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
             [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, 'Trash', doTrash, native],
