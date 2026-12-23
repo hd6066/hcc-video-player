@@ -82,6 +82,7 @@ const CHECKS = [
   'Native player: swipe left/right on the picture seeks', 'Native player: Frame, Loop, Mute, Info chips', 'Native player: Audio FX equalizer changes the sound', 'Native player: Study chip saves note / doubt / formula',
   'Native player: pop quiz appears at its time', 'Native player: speed and A-B are remembered per video', 'Native player: Sub delay shifts an .srt', 'Native player: audio continues with screen off (Background audio ON)',
   'Photos: Duplicates filter and Select extra copies', 'Photos: add to Collection', 'Skip intro / outro button appears',
+  'Native player: Audio delay + and - moves the sound against the picture', 'Vault: Android asks to delete originals and the files leave the Gallery', 'Vault: Out puts the file back in the Gallery',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
 const CK = 'hcc.checklist3';

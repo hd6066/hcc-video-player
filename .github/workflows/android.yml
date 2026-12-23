@@ -88,17 +88,23 @@ jobs:
             echo "::warning::The first build FAILED. First errors follow."
             grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
             DONE=0
-            # Step 2: only the optional Vault storage plugin is dropped (the native player stays).
+            # Step 2: only the optional pieces named in the errors are dropped (the native player stays).
+            DROP=""
             if grep -q "HccVaultPlugin" ../build1.log && [ -f $J/HccVaultPlugin.java ]; then
-              echo "::warning::The optional Vault storage plugin has errors; retrying without it (native player kept)."
-              rm -f $J/HccVaultPlugin.java
-              if build; then echo "Built with the native Media3 player."; echo "vault-storage: NOT INCLUDED (see warning above)"; DONE=1; fi
+              rm -f $J/HccVaultPlugin.java; DROP="$DROP vault-storage"
+            fi
+            if grep -q "HccDelay" ../build1.log && [ -f $J/HccDelaySink.java ]; then
+              rm -f $J/HccDelaySink.java $J/HccDelayRenderersFactory.java; DROP="$DROP audio-delay"
+            fi
+            if [ -n "$DROP" ]; then
+              echo "::warning::Optional parts have errors; retrying without:$DROP (native player kept)."
+              if build; then echo "Built with the native Media3 player."; for d in $DROP; do echo "$d: NOT INCLUDED (see warning above)"; done; DONE=1; fi
             fi
             # Step 3: the native player goes too.
             if [ "$DONE" = "0" ]; then
               echo "::warning::Retrying without the native player. Errors of the last attempt:"
               grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
-              rm -f $J/NativePlayerActivity.java $J/HccRenderersFactory.java $J/HccVaultPlugin.java
+              rm -f $J/NativePlayerActivity.java $J/HccRenderersFactory.java $J/HccVaultPlugin.java $J/HccDelaySink.java $J/HccDelayRenderersFactory.java
               sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
               sed -i '/androidx.media3/d' app/build.gradle
               build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }

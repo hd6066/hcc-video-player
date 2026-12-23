@@ -17,11 +17,37 @@ export const vaultUrl = (file: string) => `/_hcc_media_/vault/${encodeURICompone
 export const vaultThumbUrl = (file: string) => `/_hcc_thumb_/v/${encodeURIComponent(file)}`;
 
 let avail: Promise<boolean> | null = null;
+let whyNot = '';
+/** Why real Vault storage is not used (empty when it is). Shown in the Vault's Storage check. */
+export const vaultWhyNot = () => whyNot;
 /** True when files can really be moved into the app's private folder (Android app, plugin present, Android 11+ for deleting originals). */
 export function vaultNativeAvailable(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return Promise.resolve(false);
-  avail ??= V.vaultFree().then((r) => r.sdk >= 30).catch(() => false);
+  if (!Capacitor.isNativePlatform()) { whyNot = 'This is the web version; there is no phone storage to move files from.'; return Promise.resolve(false); }
+  avail ??= V.vaultFree().then((r) => {
+    if (r.sdk < 30) { whyNot = `Android ${r.sdk} is older than Android 11; removing originals from the Gallery needs Android 11 or newer.`; return false; }
+    whyNot = ''; return true;
+  }).catch((e: unknown) => { whyNot = `The Vault storage part is not in this app build (${(e as Error)?.message ?? 'plugin missing'}).`; return false; });
   return avail;
+}
+
+/** One line per step of the last Vault moves, kept so the Storage check can show what really happened. */
+const LOGK = 'hcc.vault.log';
+export function vlog(line: string): void {
+  try {
+    const a: string[] = JSON.parse(localStorage.getItem(LOGK) ?? '[]');
+    a.push(`${new Date().toLocaleTimeString()} ${line}`.slice(0, 300));
+    localStorage.setItem(LOGK, JSON.stringify(a.slice(-25)));
+  } catch { /* storage unavailable */ }
+}
+export function vlogRead(): string[] { try { return JSON.parse(localStorage.getItem(LOGK) ?? '[]'); } catch { return []; } }
+export const vlogClear = () => { try { localStorage.removeItem(LOGK); } catch { /* ignore */ } };
+
+/** Fresh status for the Storage check (not cached). */
+export async function vaultStatus(): Promise<{ native: boolean; sdk: number; freeMB: number; error: string }> {
+  const native = Capacitor.isNativePlatform();
+  if (!native) return { native, sdk: 0, freeMB: 0, error: 'web version' };
+  try { const r = await V.vaultFree(); return { native, sdk: r.sdk, freeMB: Math.round(r.free / 1048576), error: '' }; }
+  catch (e) { return { native, sdk: 0, freeMB: 0, error: (e as Error)?.message ?? 'plugin missing' }; }
 }
 export const vaultFreeBytes = () => V.vaultFree().then((r) => r.free).catch(() => Infinity);
 

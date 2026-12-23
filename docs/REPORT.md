@@ -38,7 +38,7 @@ Two engines. Native Media3 (default on Android): MP4, MKV, WebM, TS, MOV, 3GP an
 - Google Cast SDK sender (Chromecast app-to-TV): not built. DLNA and the system Cast panel exist but are untested with a real TV
 - System-wide floating player over other apps (needs draw-over-apps permission); virtualizer
 - Automatic .srt discovery on the phone (Android media permission does not cover subtitle files); subtitles come from the picker
-- Native player: no audio delay (no safe Media3 API), embedded / .ass subtitles cannot be delay-shifted, no teacher comment editing, no Ask-AI, no PDF notes export (notes are in the app); subtitle font family not applied
+- Native player: audio delay is experimental (Patch 85, not tested on a phone), embedded / .ass subtitles cannot be delay-shifted, no teacher comment editing, no Ask-AI, no PDF notes export (notes are in the app); subtitle font family not applied
 - Photo rotate is view-only (not saved to the file); no photo editing
 - Speech-to-text, cloud sync, teacher-to-student sharing
 - Study Hub and Smart Quiz: adapter only (integration/hccBridge.ts, quizzes export as hcc-quiz-v1 JSON)
@@ -59,7 +59,7 @@ Two engines. Native Media3 (default on Android): MP4, MKV, WebM, TS, MOV, 3GP an
 2. Phone tests of everything under "Never tested on a phone" above.
 3. Deploy the AI function (Supabase secrets are yours) and test with a real provider.
 4. Real Study Hub / Smart Quiz bridge; cloud sync and teacher-to-student sharing.
-5. Saving photo rotation; audio delay in native (needs a custom audio renderer).
+5. Saving photo rotation; phone test of the native audio delay (Patch 85).
 6. Signed release build, app name/icon/splash polish; low-end and large-file testing.
 
 ## Patch log
@@ -416,3 +416,19 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Honest limits: NOT tested on a real phone by me (Java is only parse-checked; the app-side logic was tested against a mocked plugin). Needs Android 11+ (older versions keep soft hiding). Vault files are not encrypted, not part of backups, and are erased when the app is uninstalled or its data is cleared. Share, Open in another app, and rename/move on the device are disabled for Vault files. Cast/DLNA with Vault files is untested.
 - Fixed while testing: after a successful delete the Vault still listed the files as "visible in the Gallery"; the flag is now cleared.
 - Tests (web, mocked native plugin): move 3 videos (one deliberately failing stays outside), confirm text, copy then delete call order, "Don't allow" banner and retry, Out restores with a new key and folder, photos copy/delete, outside photo list shrinks. Regression: vault3 and vault4 tests pass.
+
+### Patch 85: Audio delay in the native player (-2 s to +2 s)
+- New chip "Audio delay" in the native player (next to "Sub delay"). Buttons -0.5 s, -50 ms, +50 ms, +0.5 s, Apply / Reset / Cancel. Plus = sound later than the picture, minus = sound earlier (the web engine can only do plus). Range -2000 to +2000 ms.
+- How: an optional audio sink (`HccDelaySink`, wrapped around Media3's audio sink by `HccDelayRenderersFactory`) moves the timestamp of every audio buffer by the delay. The player clock follows the audio, so the picture shifts against the sound. No Media3 setting exists for this, so it is a timestamp offset, not an official feature.
+- Taking over a new delay: Apply sets it and does one seek to the same spot (the sink only changes the offset on a flush). After an automatic move to the next video in a queue, a tiny seek on the spot is done if that video has a different delay.
+- Remembered per video: the value is saved with the other per-video settings (`perVideo.audioDelay`) and passed back to the native player next time. The web engine ignores negative values (clamped to 0).
+- Optional by design: the three new files (`HccAudioDelay.java` always builds; `HccDelaySink.java` and `HccDelayRenderersFactory.java` are optional). If they fail to compile, CI drops only those two and prints "audio-delay: NOT INCLUDED"; the chip then says it is not available in this build. The native player itself stays.
+- Honest limits: NOT tested on a phone and not compiled by me (Java only parse-checked; the Media3 signatures were checked against the published API docs, not the 1.3.1 sources). While a delay is on, the picture position shifts by the delay after each seek (plus: the first moments after a seek show picture from the delay ahead; minus: the picture waits briefly). At 2x speed the delay counts in video time, so it is halved in real time. Passthrough outputs (Dolby/DTS to a receiver) are untested.
+- New checks in Self-test > Phone checklist: native Audio delay, Vault real removal from the Gallery, Vault Out back into the Gallery.
+
+### Patch 86: Vault "Storage check" and upgrade of files hidden the old way
+- Problem reported after Patch 84: files go into the Vault but the originals are not deleted from the phone's storage. The CI log of that build had no compile error, so the cause could not be found from the code alone; this patch makes the cause visible and covers the likely gaps.
+- Vault > "Vault storage" > "Storage check": shows whether real storage is active (Android version, free space) or why not (web version, Android older than 11, or the plugin is missing in this build, with the plugin's own error text), the state of the "Also remove from Gallery" switch, how many files are hidden only inside the app, how many wait for Android's delete dialog, and the last 25 steps of the last moves (copied, asked Android, Android answered). Copy and Clear log buttons.
+- Files hidden by Patch 81-83 (or while real storage was off) stay "hidden only inside the app" with the original in the Gallery. They had no way to be upgraded. A banner in the Vault now says how many there are and moves them into real storage (copy, then Android's delete dialog) with one tap. Shown only when real storage is active and "Also remove from Gallery" is on.
+- Messages are honest about what happened: when real storage is off the message now says "hidden inside the app only. The originals are still in the Gallery: <reason>"; when the switch is off it says the originals were kept; when Android finds nothing to delete it says so instead of "Removed from the Gallery".
+- Web-tested with a mocked native plugin: plugin present (upgrade of an old hidden file, normal add, Storage check text and log) and plugin missing (soft path, reason shown). Earlier Vault tests (vault3, vault4, vault5) still pass. Not tested on a phone.

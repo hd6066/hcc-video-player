@@ -86,6 +86,7 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
       speed: (pv as (import('../types').PerVideo | undefined)[]).map((p, i) => (p && p.speed ? { i, v: p.speed } : null)).filter(Boolean),
       ab: abRows,
       subDelay: (pv as (import('../types').PerVideo | undefined)[]).map((p, i) => (p && p.subDelay ? { i, v: p.subDelay } : null)).filter(Boolean),
+      audioDelay: (pv as (import('../types').PerVideo | undefined)[]).map((p, i) => (p && p.audioDelay ? { i, v: Math.round(p.audioDelay) } : null)).filter(Boolean),
     });
     const t0 = Date.now();
     const pbs = getSettings().playback;
@@ -119,6 +120,7 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
         else if (o.k === 'formula') await db.formulas.add({ title: o.title ?? 'Formula', body: o.body ?? '', key: it.key, createdAt: Date.now() });
         else if (o.k === 'attempt' && o.quizId != null && o.quizId >= 0) await db.attempts.add({ quizId: o.quizId, key: it.key, choice: o.choice ?? 0, correct: o.correct ?? 0, at: Date.now() });
         else if (o.k === 'speed' && o.v) { const pvr = (await db.perVideo.get(it.key)) ?? { key: it.key }; await db.perVideo.put({ ...pvr, speed: o.v }); }
+        else if (o.k === 'audiodelay') { const pvr = (await db.perVideo.get(it.key)) ?? { key: it.key }; await db.perVideo.put({ ...pvr, audioDelay: Math.max(-2000, Math.min(2000, o.v ?? 0)) }); }
         else if (o.k === 'subdelay') { const pvr = (await db.perVideo.get(it.key)) ?? { key: it.key }; await db.perVideo.put({ ...pvr, subDelay: o.v ?? 0 }); }
         else if (o.k === 'ab') { if ((o.a ?? -1) >= 0 && (o.b ?? -1) > (o.a ?? 0)) localStorage.setItem(`hcc.nab.${it.key}`, JSON.stringify({ a: o.a, b: o.b })); else localStorage.removeItem(`hcc.nab.${it.key}`); }
       } catch { /* skip a bad line */ }

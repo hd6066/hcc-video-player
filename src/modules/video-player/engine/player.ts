@@ -270,7 +270,7 @@ class Player {
     this.set({
       ...initial(), key, item, queue, mode: opts.mode ?? 'full', loop: this.state.loop === 'off' ? s.playback.loop : this.state.loop,
       speed: pv?.speed ?? s.playback.defaultSpeed, aspect: pv?.aspect ?? s.playback.aspect, zoom: pv?.zoom ?? 1, rotation: pv?.rotation ?? 0,
-      subDelay: pv?.subDelay ?? 0, audioDelay: pv?.audioDelay ?? 0, volume: s.audio.volume, fps: s.playback.fps,
+      subDelay: pv?.subDelay ?? 0, audioDelay: Math.max(0, pv?.audioDelay ?? 0), volume: s.audio.volume, fps: s.playback.fps,
       sleepAt: this.state.sleepAt, sleepEnd: this.state.sleepEnd, introS: skip?.introS ?? null, introE: skip?.introE ?? null, outroS: skip?.outroS ?? null,
       audioOnly: item.kind === 'audio', vid: this.state.vid + 1, brightness: this.state.brightness,
     });

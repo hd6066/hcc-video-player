@@ -158,7 +158,7 @@ function AudioSettings() {
         <Unavailable title="Virtualizer" why={WEB_UNAVAILABLE.virtualizer} />
         <Unavailable title="Negative audio delay" why={WEB_UNAVAILABLE.audioDelayNegative} />
       </Section>
-      <p className="px-1 text-xs text-muted">The equalizer, delay and track selection live in the player's Audio menu. Android audio focus is handled by the system/WebView; the native engine adds explicit audio-focus control.</p>
+      <p className="px-1 text-xs text-muted">The equalizer, delay and track selection live in the player's Audio menu. The native player has its own "Audio delay" chip (-2 s to +2 s, experimental). Android audio focus is handled by the system/WebView; the native engine adds explicit audio-focus control.</p>
     </Screen>
   );
 }

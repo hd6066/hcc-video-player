@@ -7,8 +7,8 @@ import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
-import { addImagesToVault, addMediaToVault, pendingOriginals, removePendingOriginals, takeImagesOut, takeMediaOut } from '../lib/vaultMove';
-import { vaultNativeAvailable } from '../lib/vault';
+import { addImagesToVault, addMediaToVault, pendingOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
+import { vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
 import { q } from '../lib/router';
@@ -115,6 +115,9 @@ export function Private() {
   const [realOk, setRealOk] = useState(false);
   useEffect(() => { void vaultNativeAvailable().then(setRealOk); }, []);
   const pending = useLiveQuery(() => pendingOriginals(section), [section, items.length, photos.length], 0);
+  const soft = useLiveQuery(() => softHidden(section), [section, items.length, photos.length], { media: [] as string[], photos: [] as string[] });
+  const [chk, setChk] = useState(false);
+  const [chkText, setChkText] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<VTab>('video');
   const [view, setView] = useState<'list' | 'grid'>('list');
@@ -156,6 +159,7 @@ export function Private() {
     <Screen title="Vault" noBack actions={<button className="chip" onClick={() => lockPrivate()}><Lock size={14} />Lock</button>}>
       <>
         {pending > 0 && cfg.security.vaultHide && <button className="mb-3 w-full rounded-2xl bg-amber-500/15 p-3 text-left text-xs text-amber-200" onClick={async () => { toast(await removePendingOriginals(section), 6000); }}><b>{pending} file(s) are still visible in the Gallery.</b> Tap to ask Android to remove the originals.</button>}
+        {realOk && cfg.security.vaultHide && soft.media.length + soft.photos.length > 0 && <button className="mb-3 w-full rounded-2xl bg-amber-500/15 p-3 text-left text-xs text-amber-200" disabled={busy} onClick={async () => { setBusy(true); try { toast(await upgradeSoftHidden(section as 1 | 2), 9000); } catch (e) { toast((e as Error).message || 'Moving failed', 9000); } setBusy(false); }}><b>{soft.media.length + soft.photos.length} file(s) are hidden only inside the app; their originals are still in the Gallery.</b> Tap to move them into real Vault storage and remove the originals.</button>}
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => setAdd(true)}><Plus size={16} />Add folders to Vault</button>
           <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: section as 1 | 2 }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
@@ -188,9 +192,29 @@ export function Private() {
           <Row title={cfg.security.pin2Hash ? 'Change second password' : 'Add a second password'} sub={cfg.security.pin2Hash ? 'Opens a separate section. Files here never show there.' : 'A second PIN that opens a different, separate section. Whichever PIN you type decides which section opens.'} onClick={() => setP2(true)} />
           {cfg.security.pin2Hash && <Row title="Remove second password" sub="Its files move into this section" onClick={async () => { if (confirm('Remove the second password? Everything in the second section moves into this section.')) { await removePin2(); toast('Second password removed'); } }} />}
         </Section>}
+        <Section title="Vault storage">
+          <Row title="Storage check" sub={realOk ? 'Real removal from the Gallery is ready. Tap to see details and the last moves.' : 'Real removal is NOT active. Tap to see why.'} onClick={async () => {
+            const st = await vaultStatus(); await vaultNativeAvailable();
+            const lines = [
+              `Engine: ${realOk ? `ready (Android SDK ${st.sdk}, ${st.freeMB} MB free)` : `NOT active. ${vaultWhyNot() || st.error}`}`,
+              `Switch "Also remove from Gallery": ${cfg.security.vaultHide ? 'ON' : 'OFF'}`,
+              `Hidden only inside the app (originals still in the Gallery): ${soft.media.length} file(s), ${soft.photos.length} photo(s)`,
+              `Waiting for Android's delete dialog: ${pending}`,
+              '', 'Last moves:', ...(vlogRead().length ? vlogRead() : ['(none yet)']),
+            ];
+            setChkText(lines.join('\n')); setChk(true);
+          }} />
+        </Section>
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
         <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />{realOk && cfg.security.vaultHide ? 'Files added from your phone are copied into this app\'s private storage and, once you allow Android to delete the originals, they are gone from the Gallery and from every other app. After that they exist only here: they are not in any backup, and uninstalling the app or clearing its data erases them. ' : 'Files are hidden inside this app only: other gallery or file apps can still see the originals' + (realOk ? ' (turn on "Also remove from Gallery" when adding)' : '') + '. '}They vanish from Library, Folders, Home, Search, Photos and Collections and open only after the PIN. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
       </>
+      <Sheet open={chk} onClose={() => setChk(false)} title="Vault storage check" tall>
+        <pre className="whitespace-pre-wrap break-words rounded-2xl bg-surface2 p-3 text-xs text-white/90">{chkText}</pre>
+        <div className="mt-3 flex gap-2">
+          <button className="btn btn-primary flex-1" onClick={() => { void navigator.clipboard?.writeText(chkText).then(() => toast('Copied'), () => toast('Could not copy')); }}>Copy</button>
+          <button className="btn btn-ghost flex-1" onClick={() => { vlogClear(); setChkText(chkText.split('\nLast moves:')[0] + '\nLast moves:\n(cleared)'); }}>Clear log</button>
+        </div>
+      </Sheet>
       <Sheet open={p2} onClose={() => setP2(false)} title="Second password" tall>
         <PinPad mode="create" title="New second PIN" onSet={async (pin) => { if (await verifyPin(pin)) return 'Must differ from your main PIN'; await setPin2(pin); }} onDone={() => { setP2(false); toast('Second password saved. On the Vault PIN screen it opens its own separate section.', 5000); }} />
       </Sheet>

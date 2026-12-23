@@ -2,7 +2,7 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
-import { V, rekey, removeVaultFiles, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, withProgress } from './vault';
+import { V, rekey, removeVaultFiles, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
 import type { ImageItem, MediaItem } from '../types';
 
 const idOfKey = (k: string) => Number(k.split(':')[2]);
@@ -24,14 +24,16 @@ export async function addMediaToVault(keys: string[], section: 1 | 2): Promise<s
   const rest = rows.filter((m) => m.source !== 'mediastore').map((m) => m.key);
   const real = dev.length > 0 && await vaultNativeAvailable();
   const removing = real && getSettings().security.vaultHide;
-  if (real && !confirm(WARN(dev.length, removing))) return '';
+  vlog(`add ${rows.length} file(s): ${dev.length} from the phone, ${rest.length} other; real storage ${real ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
+  if (real && !confirm(WARN(dev.length, removing))) { vlog('cancelled at the confirm box'); return ''; }
   let n = 0;
   if (rest.length) n += await moveToPrivate(rest, true, section);
   if (!dev.length) return `${n} file(s) moved to the Vault. They are gone from every list outside.`;
-  if (!real) { n += await moveToPrivate(dev.map((m) => m.key), true, section); return `${n} file(s) hidden in the app (the Vault could not remove the originals on this device).`; }
+  if (!real) { n += await moveToPrivate(dev.map((m) => m.key), true, section); return `${n} file(s) hidden inside the app only. The originals are still in the Gallery: ${vaultWhyNot() || 'real Vault storage is not available'}`; }
   const need = dev.reduce((t, m) => t + (m.size || 0), 0);
   if (need + 200 * MB > await vaultFreeBytes()) return `Not enough free space for ${Math.round(need / MB)} MB. Nothing was moved.`;
   const r = await withProgress('Moving into the Vault', dev.length, () => V.vaultCopyIn({ items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size })) }));
+  vlog(`copied ${r.items.length} into app storage, ${r.failed.length} failed`);
   for (const c of r.items) {
     await db.media.update(c.key, { source: 'vault', private: section, vaultFile: c.file, vaultPath: c.path, vaultOrig: 1, url: vaultUrl(c.file), stored: 0 });
     await db.positions.where('key').equals(c.key).modify({ private: section });
@@ -41,19 +43,22 @@ export async function addMediaToVault(keys: string[], section: 1 | 2): Promise<s
   let msg = `${n} file(s) moved to the Vault. They are gone from every list outside.`;
   if (r.failed.length) msg += ` ${r.failed.length} could not be copied and stayed where they were.`;
   if (removing && r.items.length) msg += await removeOriginals(r.items.map((c) => c.key), (k) => dev.find((m) => m.key === k)!.kind);
+  else if (r.items.length) msg += ' The originals were kept (the "Also remove from Gallery" switch is off).';
   return msg;
 }
 
 /** Asks Android to delete the originals of files that are already safe inside the Vault. */
 async function removeOriginals(keys: string[], kindOf: (k: string) => string, photos = false): Promise<string> {
   try {
+    vlog(`asking Android to delete ${keys.length} original(s)`);
     const d = await V.vaultDeleteOriginals({ items: keys.map((k) => ({ kind: kindOf(k), id: idOfKey(k) })) });
+    vlog(`Android answered: ok=${d.ok}${d.already ? ' (nothing left to delete)' : ''}`);
     if (d.ok) {
       for (const k of keys) await (photos ? db.images.update(k, { vaultOrig: 0 }) : db.media.update(k, { vaultOrig: 0 }));
-      return ' Removed from the Gallery.';
+      return d.already ? ' Android found no originals to delete (they were already gone, or this app cannot see them).' : ' Removed from the Gallery.';
     }
     return ' You tapped "Don\'t allow", so the originals are still in the Gallery. The files are hidden inside the app; use "Remove originals from Gallery" in the Vault to try again.';
-  } catch (e) { return ` The originals could not be removed: ${(e as Error).message}`; }
+  } catch (e) { vlog(`delete request failed: ${(e as Error).message}`); return ` The originals could not be removed: ${(e as Error).message}`; }
 }
 
 /** Retry for files whose originals are still in the Gallery (the person declined the Android dialog). */
@@ -105,7 +110,8 @@ export async function addImagesToVault(keys: string[], section: 1 | 2): Promise<
   const rows = ((await db.images.bulkGet(keys)).filter(Boolean) as ImageItem[]);
   const real = rows.length > 0 && await vaultNativeAvailable();
   const removing = real && getSettings().security.vaultHide;
-  if (!real) { await flagImages(keys, section); return `${keys.length} photo(s) hidden in the app (the Vault could not remove the originals on this device).`; }
+  vlog(`add ${rows.length} photo(s); real storage ${real ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
+  if (!real) { await flagImages(keys, section); return `${keys.length} photo(s) hidden inside the app only. The originals are still in the Gallery: ${vaultWhyNot() || 'real Vault storage is not available'}`; }
   if (!confirm(WARN(rows.length, removing).replace('file(s)', 'photo(s)'))) return '';
   const need = rows.reduce((t, i) => t + (i.size || 0), 0);
   if (need + 200 * MB > await vaultFreeBytes()) return `Not enough free space for ${Math.round(need / MB)} MB. Nothing was moved.`;
@@ -113,7 +119,9 @@ export async function addImagesToVault(keys: string[], section: 1 | 2): Promise<
   for (const c of r.items) await db.images.update(c.key, { vault: section, vaultFile: c.file, vaultPath: c.path, vaultOrig: 1, url: vaultUrl(c.file), thumb: vaultThumbUrl(c.file) });
   let msg = `${r.items.length} photo(s) moved to the Vault. They are gone from Photos.`;
   if (r.failed.length) msg += ` ${r.failed.length} could not be copied and stayed where they were.`;
+  vlog(`copied ${r.items.length} photo(s) into app storage, ${r.failed.length} failed`);
   if (removing && r.items.length) msg += await removeOriginals(r.items.map((c) => c.key), () => 'image', true);
+  else if (r.items.length) msg += ' The originals were kept (the "Also remove from Gallery" switch is off).';
   return msg;
 }
 
@@ -140,4 +148,21 @@ export async function deleteVaultImages(keys: string[]): Promise<void> {
   const rows = ((await db.images.bulkGet(keys)).filter(Boolean) as ImageItem[]);
   await removeVaultFiles(rows.map((i) => i.vaultFile ?? ''));
   await db.images.bulkDelete(keys);
+}
+
+/** Files that were hidden by an older version (or while real storage was off): hidden in the app only, original still in the Gallery. */
+export async function softHidden(section: number): Promise<{ media: string[]; photos: string[] }> {
+  if (!section) return { media: [], photos: [] };
+  const media = (await db.media.where('private').equals(section).filter((m) => m.source === 'mediastore').primaryKeys()) as string[];
+  const photos = (await db.images.toArray()).filter((i) => i.vault === section && !i.vaultFile && i.key.startsWith('ms:image:')).map((i) => i.key);
+  return { media, photos };
+}
+
+/** Moves those into real Vault storage (copy, then Android's delete dialog). */
+export async function upgradeSoftHidden(section: 1 | 2): Promise<string> {
+  const s = await softHidden(section);
+  const parts: string[] = [];
+  if (s.media.length) { const m = await addMediaToVault(s.media, section); if (m) parts.push(m); }
+  if (s.photos.length) { const m = await addImagesToVault(s.photos, section); if (m) parts.push(m); }
+  return parts.join(' ') || 'Nothing to move.';
 }

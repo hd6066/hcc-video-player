@@ -356,6 +356,7 @@ public class NativePlayerActivity extends Activity {
         });
         row.addView(muteChip, cp);
         row.addView(chip("Sub delay", v -> showSubDelay()), cp);
+        row.addView(chip("Audio delay", v -> showAudioDelay()), cp);
         row.addView(chip("Audio FX", v -> showAudioFx()), cp);
         row.addView(chip("Info", v -> showInfo()), cp);
         bar2.addView(row);
@@ -899,6 +900,13 @@ public class NativePlayerActivity extends Activity {
                     if (o != null) subDelayByIdx.put(o.optInt("i", 0), o.optLong("v", 0L));
                 }
             }
+            JSONArray adl = studyIn.optJSONArray("audioDelay");
+            if (adl != null) {
+                for (int k = 0; k < adl.length(); k++) {
+                    JSONObject o = adl.optJSONObject(k);
+                    if (o != null) audioDelayByIdx.put(o.optInt("i", 0), o.optInt("v", 0));
+                }
+            }
             JSONArray ab = studyIn.optJSONArray("ab");
             if (ab != null) {
                 for (int k = 0; k < ab.length(); k++) {
@@ -946,6 +954,10 @@ public class NativePlayerActivity extends Activity {
         closePreview();
         Long sdv = subDelayByIdx.get(idx);
         if (sdv != null && sdv.longValue() != 0L && !subShifted.contains(idx)) applySubDelay(idx, sdv.longValue());
+        Integer adv = audioDelayByIdx.get(idx);
+        HccAudioDelay.set(adv == null ? 0 : adv.intValue());
+        // a different delay is taken over by the sink at the next flush: after an automatic move to the next video, do one tiny seek on the spot
+        if (HccAudioDelay.installed && HccAudioDelay.pendingMs != HccAudioDelay.activeMs && player.getPlaybackState() != Player.STATE_IDLE) player.seekTo(player.getCurrentPosition());
     }
 
     private void saveItemState(int idx) {
@@ -975,6 +987,14 @@ public class NativePlayerActivity extends Activity {
                 o.put("k", "subdelay");
                 o.put("i", i.intValue());
                 o.put("v", v == null ? 0L : v.longValue());
+                studyOut.add(o.toString());
+            }
+            for (Integer i : audioDelayTouched) {
+                Integer v = audioDelayByIdx.get(i);
+                JSONObject o = new JSONObject();
+                o.put("k", "audiodelay");
+                o.put("i", i.intValue());
+                o.put("v", v == null ? 0 : v.intValue());
                 studyOut.add(o.toString());
             }
             for (Integer i : abTouched) {
@@ -1272,6 +1292,8 @@ public class NativePlayerActivity extends Activity {
     /* ---- subtitle delay: external .srt/.vtt files are rewritten with shifted times (embedded subtitles cannot be shifted) ---- */
     private final java.util.HashMap<Integer, Long> subDelayByIdx = new java.util.HashMap<>();
     private final java.util.HashSet<Integer> subDelayTouched = new java.util.HashSet<>();
+    private final java.util.HashMap<Integer, Integer> audioDelayByIdx = new java.util.HashMap<>();
+    private final java.util.HashSet<Integer> audioDelayTouched = new java.util.HashSet<>();
     private final java.util.HashSet<Integer> subShifted = new java.util.HashSet<>();
 
     private static String shiftLine(String line, long delta) {
@@ -1397,6 +1419,69 @@ public class NativePlayerActivity extends Activity {
         } catch (Exception ignored) {
             // activity closing
         }
+    }
+
+    private static String fmtMs(int ms) {
+        return (ms > 0 ? "+" : "") + ms + " ms";
+    }
+
+    /** Audio delay: moves the sound against the picture, -2 s to +2 s, remembered per video. */
+    private void showAudioDelay() {
+        if (player == null) return;
+        if (!HccAudioDelay.installed) {
+            Toast.makeText(this, "Audio delay is not available in this build of the app.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int idx = player.getCurrentMediaItemIndex();
+        Integer cv = audioDelayByIdx.get(idx);
+        final int[] cur = {cv == null ? 0 : cv.intValue()};
+        final TextView label = new TextView(this);
+        label.setTextSize(20);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, dp(12), 0, dp(12));
+        final Runnable show = () -> label.setText(fmtMs(cur[0]));
+        show.run();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        final int[] steps = {-500, -50, 50, 500};
+        final String[] names = {"-0.5 s", "-50 ms", "+50 ms", "+0.5 s"};
+        for (int k = 0; k < 4; k++) {
+            final int st = steps[k];
+            android.widget.Button b = new android.widget.Button(this);
+            b.setText(names[k]);
+            b.setOnClickListener(v -> {
+                cur[0] = Math.max(-2000, Math.min(2000, cur[0] + st));
+                show.run();
+            });
+            row.addView(b);
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(8), dp(16), dp(8));
+        col.addView(label);
+        col.addView(row);
+        TextView hint = new TextView(this);
+        hint.setText("Plus = sound later than the picture. Minus = sound earlier. Applied when you tap Apply; the video jumps back to the same spot once to re-sync. Experimental.");
+        col.addView(hint);
+        try {
+            new android.app.AlertDialog.Builder(this).setTitle("Audio delay").setView(col)
+                .setPositiveButton("Apply", (dlg, w) -> applyAudioDelay(idx, cur[0]))
+                .setNeutralButton("Reset", (dlg, w) -> applyAudioDelay(idx, 0))
+                .setNegativeButton("Cancel", null).show();
+        } catch (Exception ignored) {
+            // activity closing
+        }
+    }
+
+    private void applyAudioDelay(int idx, int ms) {
+        if (player == null) return;
+        audioDelayByIdx.put(idx, ms);
+        audioDelayTouched.add(idx);
+        if (player.getCurrentMediaItemIndex() != idx) return;
+        HccAudioDelay.set(ms);
+        player.seekTo(player.getCurrentPosition());
+        showHud(ms == 0 ? "Audio delay reset" : "Audio delay " + fmtMs(ms));
     }
 
     private static String subMime(String name) {
@@ -1575,7 +1660,16 @@ public class NativePlayerActivity extends Activity {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
         DefaultDataSource.Factory ds = new DefaultDataSource.Factory(this, http);
-        player = new ExoPlayer.Builder(this, new HccRenderersFactory(this, in.getStringExtra("decoder")))
+        HccAudioDelay.reset();
+        androidx.media3.exoplayer.RenderersFactory rf;
+        try {
+            // optional audio-delay factory; absent or broken -> the plain factory (the Audio delay chip then says it is not available)
+            rf = (androidx.media3.exoplayer.RenderersFactory) Class.forName("in.hcc.premiumvideoplayer.HccDelayRenderersFactory")
+                .getConstructor(android.content.Context.class, String.class).newInstance(this, in.getStringExtra("decoder"));
+        } catch (Throwable t) {
+            rf = new HccRenderersFactory(this, in.getStringExtra("decoder"));
+        }
+        player = new ExoPlayer.Builder(this, rf)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(ds))
             .build();
         view.setPlayer(player);
