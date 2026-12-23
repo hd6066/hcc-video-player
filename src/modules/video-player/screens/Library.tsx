@@ -1,7 +1,7 @@
 import { groupByName, groupByMode, GROUP_MODES, type Group, type GroupMode } from '../lib/group';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, ExternalLink, Share2, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
+import { ArrowDownUp, EyeOff, FilePlus2, FolderPlus, Grid2X2, Heart, List, ListPlus, Lock, Pencil, Search, Trash2, X, FolderInput, ScanSearch, Layers, Folder as FolderIcon, Play, Trash, History, CheckCheck, Shuffle, GalleryVertical, ExternalLink, Share2, Unlock, Info as InfoIcon, FolderPlus as FolderPlusIcon, ListChecks } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
@@ -11,7 +11,7 @@ import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type I
 import { toast } from '../lib/toast';
 import { fmtTime } from '../lib/util';
 import { hasPin, useSecurity } from '../lib/security';
-import { nav, q, useBackGuard, useKept, useRoute } from '../lib/router';
+import { nav, q, replace, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
 import { mediaStoreAvailable, moveDeviceMedia, openInOtherApp, renameDeviceMedia, shareFiles, scanDevice, trashDeviceMedia } from '../lib/mediastore';
@@ -53,6 +53,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const lib = cfg.library;
   const route = useRoute();
   const folder = route.query.get('f');
+  const vaultMode = route.query.get('vault') === '1'; // the Vault's own library: same tools, but only Vault files
   const [search, setSearch] = useKept('search', '');
   const [showSearch, setShowSearch] = useKept('showSearch', false);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -70,8 +71,10 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   const dev = useDeviceScan();
   const sec = useSecurity();
   const selecting = sel.size > 0;
+  useEffect(() => { if (vaultMode && !sec.privateUnlocked) replace('/private'); }, [vaultMode, sec.privateUnlocked]);
 
   const raw = useLiveQuery(async () => {
+    if (vaultMode) return db.media.where('private').equals(1).toArray();
     if (mode === 'recent') {
       const since = lib.recentDays ? Date.now() - lib.recentDays * 86_400_000 : 0;
       const h = await db.history.where('private').equals(0).and((r) => r.at >= since).reverse().sortBy('at');
@@ -85,11 +88,11 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     }
     if (mode === 'favorites') return db.media.where('favorite').equals(1).and((m) => !m.private).toArray();
     return db.media.where('private').equals(0).toArray();
-  }, [mode, lib.recentLimit, lib.recentDays], undefined as MediaItem[] | undefined);
+  }, [mode, vaultMode, lib.recentLimit, lib.recentDays], undefined as MediaItem[] | undefined);
 
   const items = useMemo(() => {
-    let l = (raw ?? []).filter((m) => !m.private && (!kind || m.kind === kind));
-    if (!lib.showHidden && !folder) l = l.filter((m) => !lib.hiddenFolders.includes(m.folder));
+    let l = (raw ?? []).filter((m) => !!m.private === vaultMode && (!kind || m.kind === kind));
+    if (!vaultMode && !lib.showHidden && !folder) l = l.filter((m) => !lib.hiddenFolders.includes(m.folder));
     if (folder) l = l.filter((m) => m.folder === folder);
     if (search) l = l.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()));
     if (mode === 'all' || mode === 'favorites') {
@@ -98,7 +101,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       l = [...l].sort((a, b) => d * f(a, b));
     }
     return l;
-  }, [raw, kind, lib, folder, search, mode]);
+  }, [raw, kind, lib, folder, search, mode, vaultMode]);
 
   const gKey = route.query.get('g');
   const posMap = usePositions();
@@ -138,26 +141,26 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   );
 
   return (
-    <Screen title={openGroup?.title ?? folder ?? title} actions={actions} noBack={!folder && mode === 'all' && !!kind}>
+    <Screen title={openGroup?.title ?? (folder ? folder.split('/').filter(Boolean).pop() || folder : vaultMode ? `Vault ${kind === 'audio' ? 'audio' : 'videos'}` : title)} actions={actions} noBack={!vaultMode && !folder && mode === 'all' && !!kind}>
       {showSearch && <input autoFocus className="input mb-3" placeholder="Search by name…" value={search} onChange={(e) => setSearch(e.target.value)} />}
       {prog && <div className="mb-3 rounded-xl bg-surface p-3 text-xs">Importing {prog.done}/{prog.total} · {prog.current}</div>}
-      {mode === 'all' && !selecting && dev.available && (
+      {mode === 'all' && !vaultMode && !selecting && dev.available && (
         <button className="btn btn-primary mb-2 w-full" disabled={!!dev.busy} onClick={dev.scan}><ScanSearch size={16} />{dev.busy || 'Scan device (all videos & music)'}</button>)}
-      {mode === 'all' && !selecting && (
+      {mode === 'all' && !vaultMode && !selecting && (
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={addFiles}><FilePlus2 size={16} />Add files</button>
           <button className="btn btn-ghost flex-1" onClick={addFolder}><FolderPlus size={16} />Add folder</button>
         </div>)}
-      {mode !== 'all' && !selecting && shown.length > 0 && (
+      {(mode !== 'all' || vaultMode) && !selecting && shown.length > 0 && (
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => openMedia(shown[0], queue)}><Play size={16} />Play all ({shown.length})</button>
           <button className="btn btn-ghost flex-1" onClick={() => { const sh = [...shown].sort(() => Math.random() - 0.5); openMedia(sh[0], sh.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
         </div>)}
       {raw === undefined ? <div className="flex flex-col gap-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton aspect-video w-full rounded-3xl" />)}</div> : items.length === 0 ? (
-        <Empty text={mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
+        <Empty text={vaultMode ? 'Nothing here. Add folders from the Vault screen.' : mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
-        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} view={lib.view} selecting={selecting} selected={sel} onToggleGroup={(ks) => setSel((s0) => { const n = new Set(s0); const all = ks.every((k) => n.has(k)); ks.forEach((k) => (all ? n.delete(k) : n.add(k))); return n; })} onOpen={(k) => nav(`${route.path}?${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
-        {openGroup && <GroupBar g={openGroup} />}
+        {split && !openGroup && split.groups.length > 0 && <GroupList groups={split.groups} view={lib.view} selecting={selecting} selected={sel} onToggleGroup={(ks) => setSel((s0) => { const n = new Set(s0); const all = ks.every((k) => n.has(k)); ks.forEach((k) => (all ? n.delete(k) : n.add(k))); return n; })} onOpen={(k) => nav(`${route.path}?${vaultMode ? 'vault=1&' : ''}${folder ? `f=${q(folder)}&` : ''}g=${q(k)}`)} />}
+        {openGroup && <GroupBar g={openGroup} noPlaylist={vaultMode} />}
         {split && !openGroup && split.groups.length > 0 && split.singles.length > 0 && <div className="mb-2 mt-4 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Other files</div>}
         <MediaBrowser items={shown} view={openGroup ? 'list' : lib.view} selecting={selecting} selected={sel} onToggle={toggle} onLongPress={toggle} queue={queue} />
       </>}
@@ -185,20 +188,21 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         </div>)}
       {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+          <SelExtras noCol={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
-          <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
-          <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>
-          <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>
-          <button aria-label="Move to private" onClick={async () => {
+          {!vaultMode && <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>}
+          {!vaultMode && <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>}
+          {vaultMode && <button aria-label="Move out of the Vault" className="flex items-center gap-1.5 text-sm" onClick={async () => { await moveToPrivate(keys, false); toast(`${keys.length} moved out of the Vault`); clear(); }}><Unlock size={20} />Out</button>}
+          {!vaultMode && <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>}
+          {!vaultMode && <button aria-label="Move to private" onClick={async () => {
             if (!cfg.admin.features.privateFolder) return toast('Private folder is disabled by admin');
             if (!hasPin()) { toast('Create a PIN in the Vault first'); return nav('/private'); }
             const n = await moveToPrivate(keys, true); toast(`${n} moved to the Vault. Open it from Home; the original file on the phone stays where it was.`, 5000); clear();
-          }}><Lock size={20} /></button>
+          }}><Lock size={20} /></button>}
           {keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
           {keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
-          {dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
+          {!vaultMode && dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
             const dk = keys.filter((k) => k.startsWith('ms:'));
             if (!confirm(`Move ${dk.length} file(s) from your phone to the Trash? Android will ask you to confirm. You can restore them from the Gallery/Files Trash for about 30 days.`)) return;
             try { if (await trashDeviceMedia(dk)) { await removeMedia(dk); toast(`${dk.length} file(s) moved to Trash`); clear(); } else toast('Cancelled. Nothing was deleted.'); }
@@ -227,7 +231,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       </Sheet>
       <Sheet open={groupSheet} onClose={() => setGroupSheet(false)} title="Group by">
         <div className="flex flex-col gap-1.5">{GROUP_MODES.map((g) => (
-          <button key={g.v} onClick={() => { patchSettings({ library: { groupBy: g.v as GroupMode } }); setGroupSheet(false); if (gKey) nav(route.path); }}
+          <button key={g.v} onClick={() => { patchSettings({ library: { groupBy: g.v as GroupMode } }); setGroupSheet(false); if (gKey) nav(vaultMode ? `${route.path}?vault=1${folder ? `&f=${q(folder)}` : ''}` : route.path); }}
             className={`rounded-xl px-3 py-2.5 text-left ${lib.groupBy === g.v ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface2'}`}>
             <div className="text-sm font-medium">{g.l}</div><div className="text-xs text-muted">{g.hint}</div>
           </button>))}
@@ -387,7 +391,7 @@ function GroupList({ groups, onOpen, view, selecting, selected, onToggleGroup }:
     </div>);
 }
 
-function GroupBar({ g }: { g: Group }) {
+function GroupBar({ g, noPlaylist }: { g: Group; noPlaylist?: boolean }) {
   const pos = usePositions();
   const keys = g.items.map((m) => m.key);
   const next = g.items.find((m) => !pos.get(m.key)?.completed) ?? g.items[0];
@@ -397,16 +401,16 @@ function GroupBar({ g }: { g: Group }) {
       <p className="mb-2 text-xs text-muted">{g.items.length} items · {done} watched. Auto-play next follows the order shown here.</p>
       <div className="flex gap-2">
         <button className="btn btn-primary flex-1" onClick={() => openMedia(next, keys)}><Play size={16} />{done ? 'Continue' : 'Play all'}</button>
-        <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>
+        {!noPlaylist && <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>}
       </div>
     </div>
   );
 }
 
-function SelExtras({ keys, onInfo, onCol, onPlay }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void }) {
+function SelExtras({ keys, onInfo, onCol, onPlay, noCol }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean }) {
   return <>
     <button aria-label="Play selected" onClick={onPlay}><Play size={20} /></button>
     <button aria-label="Information" onClick={onInfo}><InfoIcon size={20} /></button>
-    <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>
+    {!noCol && <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>}
   </>;
 }

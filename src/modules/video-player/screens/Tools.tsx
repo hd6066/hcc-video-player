@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Download, Pause, Play, Plus, Trash2, Lock, Unlock, Shield, Activity, Folder, Film, Music, Image as ImageIcon, LayoutGrid, List as ListIcon, Check } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Progress, Row, Screen, Section, Sheet, Toggle } from '../ui/ui';
-import { MediaBrowser, openMedia } from '../ui/MediaViews';
+import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, moveToPrivate, pickFiles, removeMedia, resolveBlob } from '../lib/files';
@@ -14,7 +14,7 @@ import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
 import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
 import { hasPin, lockPrivate, unlockPrivate, useSecurity } from '../lib/security';
-import { nav, useBackGuard, useRoute } from '../lib/router';
+import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { useSettings } from '../settings';
 import { player } from '../engine/player';
@@ -109,15 +109,12 @@ export function Private() {
   const photos = useLiveQuery(async () => (await db.images.toArray()).filter((i) => i.vault === 1), [], [] as ImageItem[]);
   const hist = useLiveQuery(() => db.history.where('private').equals(1).reverse().limit(30).toArray(), [], []);
   const [busy, setBusy] = useState(false);
-  const [sel, setSel] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<VTab>('video');
-  const [openF, setOpenF] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [add, setAdd] = useState(false);
   const [pickF, setPickF] = useState<Set<string>>(new Set());
   const [pickA, setPickA] = useState<Set<string>>(new Set());
   const open = useLiveQuery(async () => (add ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => i.vault !== 1) } : null), [add], null);
-  useBackGuard(!!openF, () => { setOpenF(null); setSel(new Set()); });
   if (!cfg.admin.features.privateFolder) return <Screen title="Vault"><Empty text="The Vault is disabled by the administrator." /></Screen>;
   if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad onDone={unlockPrivate} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p></Screen>;
 
@@ -126,12 +123,9 @@ export function Private() {
   const cur = tab === 'video' ? vids : auds;
   const folders = group(cur);
   const albums = group(photos);
-  const inFolder = openF ? cur.filter((m) => m.folder === openF) : [];
-  const keys = inFolder.map((m) => m.key);
-  const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const tog = (set: Set<string>, fn: (s: Set<string>) => void, k: string) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); fn(n); };
 
-  const outFolder = async (f: string, l: MediaItem[]) => { await moveToPrivate(l.map((m) => m.key), false); toast(`"${lastSeg(f)}" moved out of the Vault (${l.length} files)`); if (openF === f) { setOpenF(null); setSel(new Set()); } };
+  const outFolder = async (f: string, l: MediaItem[]) => { await moveToPrivate(l.map((m) => m.key), false); toast(`"${lastSeg(f)}" moved out of the Vault (${l.length} files)`); };
   const outAlbum = async (f: string, l: ImageItem[]) => { await db.images.where('key').anyOf(l.map((i) => i.key)).modify({ vault: 0 }); toast(`"${lastSeg(f)}" moved out of the Vault (${l.length} photos)`); };
   const doAdd = async () => {
     if (!open) return;
@@ -148,19 +142,20 @@ export function Private() {
   const nPick = pickF.size + pickA.size;
 
   return (
-    <Screen title={openF ? lastSeg(openF) : 'Vault'} noBack={!openF} onBack={openF ? () => { setOpenF(null); setSel(new Set()); } : undefined} actions={<button className="chip" onClick={() => { lockPrivate(); setOpenF(null); }}><Lock size={14} />Lock</button>}>
-      {!openF && <>
+    <Screen title="Vault" noBack actions={<button className="chip" onClick={() => lockPrivate()}><Lock size={14} />Lock</button>}>
+      <>
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => setAdd(true)}><Plus size={16} />Add folders to Vault</button>
           <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: true }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
         </div>
         <div className="mb-3 flex gap-2">{([['video', <Film size={14} key="v" />, 'Videos', vids.length], ['audio', <Music size={14} key="a" />, 'Audio', auds.length], ['photo', <ImageIcon size={14} key="p" />, 'Photos', photos.length]] as const).map(([v, ic, l, n]) => <button key={v} className={`chip flex-1 justify-center ${tab === v ? 'chip-on' : ''}`} onClick={() => setTab(v)}>{ic}{l} ({n})</button>)}</div>
+        {tab !== 'photo' && cur.length > 0 && <button className="btn btn-primary mb-3 w-full" onClick={() => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1`)}><Play size={16} />Open all Vault {tab === 'audio' ? 'audio' : 'videos'} ({cur.length}): search, sort, group</button>}
         {tab !== 'photo' && <div className="mb-2 flex justify-end gap-1"><button aria-label="List view" className={`rounded-lg p-2 ${view === 'list' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('list')}><ListIcon size={16} /></button><button aria-label="Grid view" className={`rounded-lg p-2 ${view === 'grid' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('grid')}><LayoutGrid size={16} /></button></div>}
         {tab !== 'photo' && (folders.length === 0 ? <Empty icon={<Lock size={44} />} text={`No ${tab} folders in the Vault yet. Tap "Add folders to Vault".`} /> : (
           <div className={view === 'grid' ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-2'}>
             {folders.map(([f, l]) => (
               <div key={f} className={`rounded-2xl bg-surface ${view === 'grid' ? 'p-3' : 'flex items-center gap-3 p-3'}`}>
-                <button className={`flex min-w-0 items-center gap-3 text-left ${view === 'grid' ? 'w-full' : 'flex-1'}`} onClick={() => { setOpenF(f); setSel(new Set()); }}>
+                <button className={`flex min-w-0 items-center gap-3 text-left ${view === 'grid' ? 'w-full' : 'flex-1'}`} onClick={() => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1&f=${q(f)}`)}>
                   <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/20 text-secondary"><Folder size={22} /></span>
                   <span className="min-w-0"><span className="block truncate text-sm font-medium">{lastSeg(f)}</span><span className="block text-xs text-muted">{l.length} files · {fmtSize(l.reduce((t, m) => t + (m.size || 0), 0))}</span></span>
                 </button>
@@ -179,16 +174,7 @@ export function Private() {
         </>}
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
         <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />The Vault hides folders only inside this app: they vanish from Library, Folders, Home, Search, Photos and Collections, and open only after the PIN. Files picked on the web are copied into app storage. Files that live on your phone stay where they are, so other gallery or file apps can still see them. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
-      </>}
-      {openF && <>
-        <div className="mb-3 flex gap-2">
-          <button className="btn btn-primary flex-1" onClick={() => { const k = sel.size ? [...sel] : keys; const first = inFolder.find((m) => m.key === k[0]); if (first) openMedia(first, k); }}><Play size={16} />{sel.size ? `Play ${sel.size}` : 'Play all'}</button>
-          <button className="btn btn-ghost flex-1" onClick={() => { if (confirm(`Move this whole folder (${inFolder.length} files) out of the Vault?`)) void outFolder(openF, inFolder); }}><Unlock size={16} />Move folder out</button>
-        </div>
-        <MediaBrowser items={inFolder} view={view} selecting={sel.size > 0} selected={sel} onToggle={toggle} onLongPress={(k) => setSel(new Set([k]))} queue={keys} />
-        {sel.size > 0 && <div className="sticky bottom-2 mt-3 flex gap-2"><button className="btn btn-ghost flex-1" onClick={async () => { await moveToPrivate([...sel], false); toast(`${sel.size} files moved out`); setSel(new Set()); }}><Unlock size={16} />Move out</button>
-          <button className="btn btn-ghost flex-1" onClick={async () => { if (confirm('Delete from app storage permanently?')) { await removeMedia([...sel]); setSel(new Set()); } }}><Trash2 size={16} className="text-red-400" />Delete</button></div>}
-      </>}
+      </>
       <Sheet open={add} onClose={() => setAdd(false)} title="Add to Vault" tall>
         {!open ? <p className="text-sm text-muted">Loading…</p> : <>
           <p className="mb-3 text-xs text-muted">Tick whole folders. Everything inside moves to the Vault and disappears from the rest of the app.</p>

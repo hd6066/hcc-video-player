@@ -98,7 +98,8 @@ function Routes() {
 
 export function VideoPlayerApp() {
   const [splash, setSplash] = useState(true);
-  const { path } = useRoute();
+  const { path, query: routeQuery } = useRoute();
+  const inVaultView = routeQuery.get('vault') === '1';
   const st = usePlayer();
   const sec = useSecurity();
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
@@ -146,6 +147,11 @@ export function VideoPlayerApp() {
     return () => clearTimeout(t);
   }, []);
 
+  // The Vault locks as soon as you leave it (also when only the ?vault=1 part of the address goes away).
+  useEffect(() => {
+    if (path !== '/private' && path !== '/play' && !(inVaultView && (path === '/images' || path === '/videos' || path === '/audio'))) lockPrivate();
+  }, [path, inVaultView]);
+
   // route <-> player mode
   useEffect(() => {
     let t: number | undefined;
@@ -153,7 +159,6 @@ export function VideoPlayerApp() {
       if (!st.key) t = window.setTimeout(() => { if (!player.getState().key) replace('/'); }, 2500); // open() is async; allow it to start
       else if (st.mode !== 'full') player.setMode('full');
     } else if (st.mode === 'full') player.setMode('mini');
-    if (path !== '/private' && path !== '/play' && !(path === '/images' && location.hash.includes('vault=1'))) lockPrivate();
     return () => clearTimeout(t);
   }, [path, st.key, st.mode]);
 
