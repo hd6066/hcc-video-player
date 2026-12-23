@@ -26,7 +26,7 @@ export function selectionStats(items: MediaItem[], pos: Map<string, PositionRow>
     const p = pos.get(m.key);
     if (p?.completed) watched++; else if (p && p.position > 5) inProgress++;
     const t = m.lastModified || m.addedAt; if (t) { if (!oldest || t < oldest) oldest = t; if (t > newest) newest = t; }
-    if (m.source === 'mediastore') devices++;
+    if (m.source === 'mediastore' || m.source === 'vault') devices++;
     if (!longest || (m.duration || 0) > (longest.duration || 0)) longest = m;
     if (!biggest || (m.size || 0) > (biggest.size || 0)) biggest = m;
   }

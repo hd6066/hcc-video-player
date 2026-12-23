@@ -286,7 +286,7 @@ class Player {
       const clean = url.split('?')[0].toLowerCase();
       type = clean.endsWith('.m3u8') || /m3u8/.test(clean) ? 'hls' : clean.endsWith('.mpd') ? 'dash' : 'progressive';
       if (item.authEnc) { try { headers = JSON.parse(await decryptText(item.authEnc)); } catch { toast('Saved credentials could not be decrypted'); } }
-    } else if (item.source === 'mediastore') {
+    } else if (item.source === 'mediastore' || item.source === 'vault') {
       url = item.url!; type = 'progressive';
     } else {
       const blob = await resolveBlob(item);
@@ -295,7 +295,7 @@ class Player {
       url = URL.createObjectURL(blob); this.objUrl = url;
     }
     this.set({ srcType: type });
-    const sameOrigin = item.source === 'mediastore'; // served by the app's own WebView, no CORS needed
+    const sameOrigin = item.source === 'mediastore' || item.source === 'vault'; // served by the app's own WebView, no CORS needed
     const allowFx = type !== 'progressive' || sameOrigin || s.audio.effectsOnStreams;
     if (type === 'progressive' && allowFx && !sameOrigin) v.crossOrigin = 'anonymous';
 

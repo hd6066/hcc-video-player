@@ -27,6 +27,7 @@ import { Capacitor } from '@capacitor/core';
 import { toast } from './lib/toast';
 import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
 import { useSecurity, lockPrivate, answerVaultRequest } from './lib/security';
+import { useVaultJob } from './lib/vault';
 
 function Splash() {
   return (
@@ -102,6 +103,7 @@ export function VideoPlayerApp() {
   const inVaultView = routeQuery.get('vault') === '1';
   const st = usePlayer();
   const sec = useSecurity();
+  const vjob = useVaultJob();
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
 
   useEffect(() => initBackButton(), []);
@@ -195,6 +197,7 @@ export function VideoPlayerApp() {
         </nav>
       )}
       <Sheet open={sec.pinRequest} onClose={() => answerVaultRequest(0)} title="Vault PIN" tall><PinPad vault title="Enter your Vault PIN" onDone={(sc) => answerVaultRequest(sc ?? 1)} /></Sheet>
+      {vjob && <div className="fixed inset-x-3 top-3 z-[120] rounded-2xl bg-surface2 p-3 text-xs shadow-xl" role="status"><div className="mb-1.5 flex justify-between gap-2"><b>{vjob.label}</b><span>{Math.min(vjob.done + 1, vjob.total)}/{vjob.total}</span></div><div className="truncate text-muted">{vjob.name || 'Starting...'}</div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-secondary" style={{ width: `${Math.round((vjob.done / Math.max(1, vjob.total)) * 100)}%` }} /></div><div className="mt-1.5 text-muted">Keep the app open until this finishes.</div></div>}
       <Toasts />
       {splash && <Splash />}
     </div>

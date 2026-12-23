@@ -146,7 +146,7 @@ function bucket(m: MediaItem, mode: GroupMode, pos: Map<string, PosLite>, now: n
       return { order: 0, title: 'Landscape' };
     }
     case 'source':
-      return m.source === 'mediastore' ? { order: 0, title: 'Device scan' } : m.source === 'local' ? { order: 1, title: 'Picked files' }
+      return m.source === 'mediastore' || m.source === 'vault' ? { order: 0, title: 'Device scan' } : m.source === 'local' ? { order: 1, title: 'Picked files' }
         : m.source === 'download' ? { order: 2, title: 'Downloads' } : { order: 3, title: 'Network links' };
     default: return { order: 0, title: 'All' };
   }

@@ -18,7 +18,10 @@ export interface MediaItem {
   favorite: 0 | 1;
   hidden: 0 | 1;
   private: 0 | 1 | 2; // 0 = normal library, 1 = Vault section 1, 2 = Vault section 2 (second password)
-  source: 'local' | 'url' | 'download' | 'mediastore';
+  source: 'local' | 'url' | 'download' | 'mediastore' | 'vault'; // 'vault' = the file now lives in the app's private Vault folder
+  vaultFile?: string; // file name inside the Vault folder
+  vaultPath?: string; // absolute path of that file (native player)
+  vaultOrig?: 0 | 1; // 1 = the original is possibly still in the Gallery (its deletion was not confirmed yet)
   url?: string;
   authEnc?: string; // encrypted JSON of request headers for protected streams
   stored: 0 | 1; // 1 = bytes copied into app storage (db.blobs)
@@ -52,4 +55,4 @@ export interface AiCacheRow { id: string; result: unknown; at: number }
 export interface Collection { id?: number; name: string; keys: string[]; playlistIds: number[]; createdAt: number }
 
 /** A photo / picture from the phone gallery (separate from videos so video filters and queries are untouched). */
-export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1; vault?: 0 | 1 | 2 }
+export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1; vault?: 0 | 1 | 2; vaultFile?: string; vaultPath?: string; vaultOrig?: 0 | 1 }

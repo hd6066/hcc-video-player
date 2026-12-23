@@ -87,7 +87,7 @@ export function scanDevice(opts: { interactive: boolean; onStatus?: (s: string) 
           size: i.size, duration: i.duration / 1000, width: i.width, height: i.height, lastModified: i.modified, folder: i.folder || 'Device', mime: i.mime,
           url: mediaStoreUrl(i.kind, i.id),
         };
-        if (old) { if (old.size !== base.size || old.folder !== base.folder || old.duration !== base.duration || old.url !== base.url) { rows.push({ ...old, ...base }); updated++; } return; }
+        if (old) { if (old.source === 'vault') return; /* file now lives in the Vault; the Gallery copy (if still there) must not overwrite it */ if (old.size !== base.size || old.folder !== base.folder || old.duration !== base.duration || old.url !== base.url) { rows.push({ ...old, ...base }); updated++; } return; }
         added++;
         rows.push({
           key: keys[n], name: i.name, kind: i.kind, ...base, ext: extOf(i.name), addedAt: i.added || now, favorite: 0, hidden: 0, private: 0,

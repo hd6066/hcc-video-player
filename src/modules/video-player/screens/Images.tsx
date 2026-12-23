@@ -10,6 +10,7 @@ import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
 import { shareFiles } from '../lib/mediastore';
 import { CollectionPicker } from '../ui/SelectionTools';
+import { addImagesToVault, deleteVaultImages, takeImagesOut } from '../lib/vaultMove';
 import { dupGroups, HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
 import type { ImageItem } from '../types';
 
@@ -119,6 +120,10 @@ export function Images() {
     if (!selKeys.length || !confirm(`Move ${selKeys.length} photo(s) from your phone to the Trash? Android will ask you to confirm. They stay restorable for about 30 days.`)) return;
     try { if (await trashImages(selKeys)) { toast('Moved to Trash'); clear(); } else toast('Cancelled'); } catch (e) { toast((e as Error).message); }
   };
+  const doVaultDelete = async () => {
+    if (!selKeys.length || !confirm(`Delete ${selKeys.length} photo(s) from the Vault for good? They are erased and cannot be recovered.`)) return;
+    await deleteVaultImages(selKeys); toast('Deleted from the Vault'); clear();
+  };
   const [colOpen, setColOpen] = useState(false);
   const doFav = async () => {
     const on = selItems.some((i) => !i.favorite);
@@ -185,16 +190,16 @@ export function Images() {
           {selKeys.length > 0 && [
             [<Heart size={18} />, 'Favorite', doFav, true],
             [<Info size={18} />, 'Info', () => setSheet('info'), true],
-            [<FolderInput size={18} />, 'Move', () => setSheet('move'), native],
-            [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && selKeys.length === 1],
-            [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
+            [<FolderInput size={18} />, 'Move', () => setSheet('move'), native && !vaultMode],
+            [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && !vaultMode && selKeys.length === 1],
+            [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && !vaultMode && selKeys.length === 1],
             vaultMode
-              ? [<Unlock size={18} />, 'Move out', async () => { await db.images.where('key').anyOf(selKeys).modify({ vault: 0 }); toast(`${selKeys.length} photo(s) moved out of the Vault`); clear(); }, true]
-              : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; await db.images.where('key').anyOf(selKeys).modify({ vault: vs }); toast(`${selKeys.length} photo(s) moved to the Vault. They are hidden everywhere in the app (the originals stay in your phone gallery).`, 5000); clear(); }, true],
+              ? [<Unlock size={18} />, 'Move out', async () => { toast(await takeImagesOut(selKeys), 6000); clear(); }, true]
+              : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addImagesToVault(selKeys, vs); if (!msg) return; toast(msg, 8000); clear(); }, true],
             ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
-            [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native],
+            [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native && !vaultMode],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
-            [<Trash2 size={18} className="text-red-400" />, 'Trash', doTrash, native],
+            [<Trash2 size={18} className="text-red-400" />, vaultMode ? 'Delete' : 'Trash', vaultMode ? doVaultDelete : doTrash, vaultMode || native],
           ].filter((x) => x[3]).map((x, n) => <button key={n} onClick={x[2] as () => void} className="flex min-w-16 shrink-0 flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] active:bg-white/10">{x[0] as React.ReactNode}{x[1] as string}</button>)}
         </div>
       </div>}
@@ -216,7 +221,7 @@ export function Images() {
       </Sheet>
       <MoveImages open={sheet === 'move'} onClose={() => setSheet(null)} keys={selKeys} onDone={() => { setSheet(null); clear(); }} />
       <RenameImage open={sheet === 'rename'} onClose={() => setSheet(null)} item={selItems[0]} onDone={() => { setSheet(null); clear(); }} />
-      {viewer !== null && list[viewer] && <Viewer list={list} start={viewer} onClose={() => setViewer(null)} />}
+      {viewer !== null && list[viewer] && <Viewer list={list} start={viewer} onClose={() => setViewer(null)} vault={vaultMode} />}
     </Screen>
   );
 }
@@ -248,7 +253,7 @@ function RenameImage({ open, onClose, item, onDone }: { open: boolean; onClose: 
 }
 
 /** Full-screen photo viewer: swipe or arrows for next/previous, double-tap to zoom, info, favorite, open with, trash. */
-function Viewer({ list, start, onClose }: { list: ImageItem[]; start: number; onClose: () => void }) {
+function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; start: number; onClose: () => void; vault?: boolean }) {
   const [i, setI] = useState(start);
   const [zoom, setZoom] = useState(1);
   const [rot, setRot] = useState(0);
@@ -259,7 +264,7 @@ function Viewer({ list, start, onClose }: { list: ImageItem[]; start: number; on
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
   const gest = useRef({ d0: 0, z0: 1, moved: 0, sx: 0, sy: 0, px: 0, py: 0 });
   const last = useRef(0);
-  const native = Capacitor.isNativePlatform();
+  const native = Capacitor.isNativePlatform() && !vault; // phone-gallery actions (share, open with, trash) do not apply to files inside the Vault
   useBackGuard(true, onClose);
   const cur = list[Math.min(i, list.length - 1)];
   const go = (d: number) => { setRot(0); setZoom(1); setPan({ x: 0, y: 0 }); setI((v) => Math.max(0, Math.min(list.length - 1, v + d))); };

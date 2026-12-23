@@ -1,3 +1,4 @@
+import { removeVaultFiles } from './vault';
 import { db } from '../db';
 import { getSettings } from '../settings';
 import type { Kind, MediaItem } from '../types';
@@ -225,6 +226,8 @@ export async function relinkFile(m: MediaItem): Promise<boolean> {
 }
 
 export async function removeMedia(keys: string[]) {
+  const vf = ((await db.media.bulkGet(keys)).filter(Boolean) as MediaItem[]).map((m) => m.vaultFile ?? '').filter(Boolean);
+  if (vf.length) await removeVaultFiles(vf); // files that live in the Vault folder are deleted for good
   await db.transaction('rw', [db.media, db.blobs, db.handles, db.positions, db.subs, db.perVideo, db.skips], async () => {
     await db.media.bulkDelete(keys); await db.blobs.bulkDelete(keys); await db.handles.bulkDelete(keys);
     await db.positions.bulkDelete(keys); await db.perVideo.bulkDelete(keys); await db.skips.bulkDelete(keys);

@@ -49,6 +49,7 @@ public class MediaWebViewClient extends BridgeWebViewClient {
     /** /_hcc_thumb_/{videoId}: a small JPEG scene of the video. Served straight to <img>, so no bridge, no database, no JS work. */
     private WebResourceResponse thumb(String rest) {
         try {
+            if (rest.startsWith("v/")) return vaultThumb(Uri.decode(rest.substring(2)));
             boolean img = rest.startsWith("i/");
             if (img) rest = rest.substring(2);
             if (!rest.matches("[0-9]{1,18}")) return null;
@@ -95,6 +96,25 @@ public class MediaWebViewClient extends BridgeWebViewClient {
         }
     }
 
+    /** /_hcc_thumb_/v/{fileName}: small picture of a photo that lives in the Vault folder. */
+    private WebResourceResponse vaultThumb(String fn) {
+        try {
+            if (!fn.matches("[A-Za-z0-9._-]{1,200}") || fn.startsWith(".")) return null;
+            java.io.File vf = new java.io.File(new java.io.File(bridge.getContext().getFilesDir(), "vault"), fn);
+            if (!vf.isFile()) return null;
+            android.graphics.Bitmap bmp = decodeSmall(bridge.getContext(), Uri.fromFile(vf), 480);
+            if (bmp == null) return null;
+            java.io.ByteArrayOutputStream vb = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, vb);
+            Map<String, String> vh = new HashMap<String, String>();
+            vh.put("Cache-Control", "max-age=604800");
+            vh.put("Access-Control-Allow-Origin", "*");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", vh, new java.io.ByteArrayInputStream(vb.toByteArray()));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static android.graphics.Bitmap decodeSmall(android.content.Context ctx, Uri uri, int max) {
         try {
             android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
@@ -118,18 +138,33 @@ public class MediaWebViewClient extends BridgeWebViewClient {
     private WebResourceResponse serve(WebResourceRequest request, String rest) {
         try {
             String[] p = rest.split("/");
-            if (p.length != 2 || !p[1].matches("[0-9]{1,18}")) return null;
-            Uri base;
-            if (p[0].equals("video")) base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-            else if (p[0].equals("audio")) base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-            else if (p[0].equals("image")) base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            else return null;
-            Uri uri = ContentUris.withAppendedId(base, Long.parseLong(p[1]));
+            if (p.length != 2) return null;
+            Uri uri;
+            String mime = null;
+            if (p[0].equals("vault")) {
+                // a file inside the app's private Vault folder: plain file name only, nothing else is reachable
+                String fn = Uri.decode(p[1]);
+                if (!fn.matches("[A-Za-z0-9._-]{1,200}") || fn.startsWith(".")) return null;
+                java.io.File vf = new java.io.File(new java.io.File(bridge.getContext().getFilesDir(), "vault"), fn);
+                if (!vf.isFile()) return null;
+                uri = Uri.fromFile(vf);
+                String ext = fn.contains(".") ? fn.substring(fn.lastIndexOf('.') + 1).toLowerCase() : "";
+                mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                if (mime == null) mime = fn.startsWith("audio-") ? "audio/mpeg" : fn.startsWith("image-") ? "image/jpeg" : "video/mp4";
+            } else {
+                if (!p[1].matches("[0-9]{1,18}")) return null;
+                Uri base;
+                if (p[0].equals("video")) base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                else if (p[0].equals("audio")) base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                else if (p[0].equals("image")) base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                else return null;
+                uri = ContentUris.withAppendedId(base, Long.parseLong(p[1]));
+            }
             ContentResolver cr = bridge.getContext().getContentResolver();
             ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r");
             if (pfd == null) return null;
             long total = pfd.getStatSize();
-            String mime = cr.getType(uri);
+            if (mime == null) mime = cr.getType(uri);
             if (mime == null) mime = p[0].equals("video") ? "video/mp4" : p[0].equals("image") ? "image/jpeg" : "audio/mpeg";
 
             long start = 0;

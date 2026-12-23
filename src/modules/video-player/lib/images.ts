@@ -23,14 +23,15 @@ export function scanImages(interactive: boolean): Promise<ImgScan | null> {
       const keys = items.map((i) => keyOf(i.id));
       const old = await db.images.bulkGet(keys);
       let added = 0;
-      const rows: ImageItem[] = items.map((i, n) => {
+      const rows: ImageItem[] = items.flatMap((i, n) => {
+        if (old[n]?.vaultFile) return []; // already in the Vault folder: keep that row as it is
         if (!old[n]) added++;
-        return { key: keys[n], name: i.name, ext: extOf(i.name), size: i.size, width: i.width, height: i.height, lastModified: i.modified, addedAt: i.added, folder: i.folder || 'Pictures', mime: i.mime, url: imgUrl(i.id), thumb: imgThumb(i.id), favorite: old[n]?.favorite ?? 0, vault: old[n]?.vault ?? 0 };
+        return { key: keys[n], name: i.name, ext: extOf(i.name), size: i.size, width: i.width, height: i.height, lastModified: i.modified, addedAt: i.added, folder: i.folder || 'Pictures', mime: i.mime, url: imgUrl(i.id), thumb: imgThumb(i.id), favorite: old[n]?.favorite ?? 0, vault: old[n]?.vault ?? 0 } as ImageItem;
       });
       await db.images.bulkPut(rows);
       await applyPendingFavs();
       const live = new Set(keys);
-      const stale = ((await db.images.toCollection().primaryKeys()) as string[]).filter((k) => !live.has(k));
+      const stale = (await db.images.toCollection().filter((r) => !live.has(r.key) && !r.vaultFile).primaryKeys()) as string[];
       if (stale.length && items.length) await db.images.bulkDelete(stale);
       return { total: items.length, added, removed: items.length ? stale.length : 0 };
     } catch { return null; } finally { running = null; }

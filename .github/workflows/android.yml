@@ -81,16 +81,29 @@ jobs:
             done
             return 1
           }
+          J=app/src/main/java/in/hcc/premiumvideoplayer
           if build; then
             echo "Built with the native Media3 player."
           else
-            echo "::warning::Build with the native Media3 player FAILED. First errors follow; retrying without it."
+            echo "::warning::The first build FAILED. First errors follow."
             grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
-            rm -f app/src/main/java/in/hcc/premiumvideoplayer/NativePlayerActivity.java app/src/main/java/in/hcc/premiumvideoplayer/HccRenderersFactory.java
-            sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
-            sed -i '/androidx.media3/d' app/build.gradle
-            build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }
-            echo "native-player: NOT INCLUDED (see warning above)"
+            DONE=0
+            # Step 2: only the optional Vault storage plugin is dropped (the native player stays).
+            if grep -q "HccVaultPlugin" ../build1.log && [ -f $J/HccVaultPlugin.java ]; then
+              echo "::warning::The optional Vault storage plugin has errors; retrying without it (native player kept)."
+              rm -f $J/HccVaultPlugin.java
+              if build; then echo "Built with the native Media3 player."; echo "vault-storage: NOT INCLUDED (see warning above)"; DONE=1; fi
+            fi
+            # Step 3: the native player goes too.
+            if [ "$DONE" = "0" ]; then
+              echo "::warning::Retrying without the native player. Errors of the last attempt:"
+              grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
+              rm -f $J/NativePlayerActivity.java $J/HccRenderersFactory.java $J/HccVaultPlugin.java
+              sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
+              sed -i '/androidx.media3/d' app/build.gradle
+              build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }
+              echo "native-player: NOT INCLUDED (see warning above)"
+            fi
           fi
       - name: Verify the APK is signed with the fixed key
         run: |

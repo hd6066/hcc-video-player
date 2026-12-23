@@ -18,6 +18,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(HccMediaStorePlugin.class);
+        try {
+            // optional Vault storage plugin: looked up by name so a build without that file still works
+            registerPlugin(Class.forName("in.hcc.premiumvideoplayer.HccVaultPlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (Throwable ignored) {
+            // not part of this build
+        }
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new MediaWebViewClient(getBridge()));
         captureViewIntent(getIntent());
@@ -74,6 +80,13 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == HccMediaStorePlugin.REQ_TRASH) HccMediaStorePlugin.onTrashResult(resultCode);
         if (requestCode == HccMediaStorePlugin.REQ_MOVE) HccMediaStorePlugin.onMoveResult(this, resultCode);
         if (requestCode == HccMediaStorePlugin.REQ_RENAME) HccMediaStorePlugin.onRenameResult(this, resultCode);
+        if (requestCode == 7320) {
+            try {
+                Class.forName("in.hcc.premiumvideoplayer.HccVaultPlugin").getMethod("onDeleteResult", int.class).invoke(null, resultCode);
+            } catch (Throwable ignored) {
+                // Vault plugin not in this build
+            }
+        }
     }
 
     @Override

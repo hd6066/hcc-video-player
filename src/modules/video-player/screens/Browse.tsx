@@ -6,7 +6,8 @@ import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { nav, q, useBackGuard, useRoute } from '../lib/router';
-import { findDuplicates, moveToPrivate, removeMedia } from '../lib/files';
+import { findDuplicates, removeMedia } from '../lib/files';
+import { addMediaToVault } from '../lib/vaultMove';
 import { requestVaultSection } from '../lib/security';
 import { player, usePlayer } from '../engine/player';
 import { fmtSize, fmtTime } from '../lib/util';
@@ -97,7 +98,7 @@ export function Folders() {
           <button aria-label="Move folders" disabled={!files.length} onClick={() => setMv(true)}><FolderInput size={20} /></button>
           <button aria-label="Add to Collection" disabled={!files.length} onClick={() => setCol(true)}><FolderPlus size={20} /></button>
           <button aria-label="Add to playlist" disabled={!files.length} onClick={() => setPl(true)}><ListMusic size={20} /></button>
-          <button aria-label="Move folders to Vault" disabled={!sel.size} onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const n = await moveToPrivate(keys, true, vs); toast(`${sel.size} folder(s), ${n} files moved to the Vault. They are hidden everywhere in the app; open the Vault from Home.`, 6000); off(); }}><Lock size={20} /></button>
+          <button aria-label="Move folders to Vault" disabled={!sel.size} onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addMediaToVault(keys, vs); if (!msg) return; toast(msg, 8000); off(); }}><Lock size={20} /></button>
           <button aria-label="Hide folders" disabled={!sel.size} onClick={() => { patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...sel])] } }); toast(`${sel.size} folder(s) hidden. See them under "Hidden folders" at the top of this screen`, 5000); off(); }}><EyeOff size={20} /></button>
         </div>)}
       <SelectionInfo open={info} onClose={() => setInfo(false)} items={files} />
@@ -246,7 +247,7 @@ function HiddenFolders({ names, groups, unhide }: { names: string[]; groups: [st
             <div className="min-w-0 flex-1"><div className="truncate text-sm">{f}</div><div className="text-xs text-muted">{count(f)} files</div></div>
             <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => nav(`/videos?f=${q(f)}`)}>Open</button>
             <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => unhide(f)}>Unhide</button>
-            <button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const n = await moveToPrivate((groups.find(([g]) => g === f)?.[1] ?? []).map((m) => m.key), true, vs); unhide(f); toast(`${n} files moved to the Vault`); }}><Lock size={12} /> Vault</button>
+            <button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addMediaToVault((groups.find(([g]) => g === f)?.[1] ?? []).map((m) => m.key), vs); if (!msg) return; unhide(f); toast(msg, 8000); }}><Lock size={12} /> Vault</button>
           </div>))}
         <p className="px-1 text-[11px] text-muted">Hidden folders are only hidden in the Videos and Folders screens. For real privacy use the Vault: it needs a PIN and removes the files from every list in the app.</p>
       </div>}

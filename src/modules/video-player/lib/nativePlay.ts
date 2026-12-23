@@ -24,6 +24,7 @@ export function nativeUri(m: MediaItem): string | null {
     const [, kind, id] = m.key.split(':');
     return id ? `content://media/external/${kind === 'audio' ? 'audio' : 'video'}/media/${id}` : null;
   }
+  if (m.source === 'vault' && m.vaultPath) return `file://${m.vaultPath}`;
   if (m.source === 'url' && m.url && !/\.(m3u8|mpd)(\?|$)/i.test(m.url)) return m.url;
   return null;
 }

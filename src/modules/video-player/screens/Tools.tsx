@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Download, Pause, Play, Plus, Trash2, Lock, Unlock, Shield, Activity, Folder, Film, Music, Image as ImageIcon, LayoutGrid, List as ListIcon, Check } from 'lucide-react';
 import { db } from '../db';
-import { Empty, Progress, Row, Screen, Section, Sheet, Toggle } from '../ui/ui';
+import { Empty, Progress, Row, Screen, Section, Sheet, Toggle, ToggleRow } from '../ui/ui';
 import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
-import { addUrlItem, importPicked, moveToPrivate, pickFiles, removeMedia, resolveBlob } from '../lib/files';
+import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
+import { addImagesToVault, addMediaToVault, pendingOriginals, removePendingOriginals, takeImagesOut, takeMediaOut } from '../lib/vaultMove';
+import { vaultNativeAvailable } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
 import { q } from '../lib/router';
@@ -16,7 +18,7 @@ import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
 import { hasPin, lockPrivate, removePin2, setPin2, unlockPrivate, useSecurity, verifyPin } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
-import { useSettings } from '../settings';
+import { patchSettings, useSettings } from '../settings';
 import { player } from '../engine/player';
 import { useBatterySaver } from '../lib/battery';
 import type { ImageItem, MediaItem } from '../types';
@@ -110,6 +112,9 @@ export function Private() {
   const photos = useLiveQuery(async () => (section ? (await db.images.toArray()).filter((i) => i.vault === section) : []), [section], [] as ImageItem[]);
   const hist = useLiveQuery(async () => { if (!section) return []; const ks = new Set((await db.media.where('private').equals(section).primaryKeys()) as string[]); return (await db.history.where('private').above(0).reverse().sortBy('at')).filter((h) => ks.has(h.key)).slice(0, 30); }, [section], []);
   const [p2, setP2] = useState(false);
+  const [realOk, setRealOk] = useState(false);
+  useEffect(() => { void vaultNativeAvailable().then(setRealOk); }, []);
+  const pending = useLiveQuery(() => pendingOriginals(section), [section, items.length, photos.length], 0);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<VTab>('video');
   const [view, setView] = useState<'list' | 'grid'>('list');
@@ -127,17 +132,21 @@ export function Private() {
   const albums = group(photos);
   const tog = (set: Set<string>, fn: (s: Set<string>) => void, k: string) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); fn(n); };
 
-  const outFolder = async (f: string, l: MediaItem[]) => { await moveToPrivate(l.map((m) => m.key), false); toast(`"${lastSeg(f)}" moved out of the Vault (${l.length} files)`); };
-  const outAlbum = async (f: string, l: ImageItem[]) => { await db.images.where('key').anyOf(l.map((i) => i.key)).modify({ vault: 0 }); toast(`"${lastSeg(f)}" moved out of the Vault (${l.length} photos)`); };
+  const outFolder = async (f: string, l: MediaItem[]) => { toast(`"${lastSeg(f)}": ${await takeMediaOut(l.map((m) => m.key))}`, 7000); };
+  const outAlbum = async (f: string, l: ImageItem[]) => { toast(`"${lastSeg(f)}": ${await takeImagesOut(l.map((i) => i.key))}`, 7000); };
   const doAdd = async () => {
     if (!open) return;
     setBusy(true);
     const mk = open.media.filter((m) => pickF.has(`${m.kind}|${m.folder}`)).map((m) => m.key);
     const ik = open.imgs.filter((i) => pickA.has(i.folder)).map((i) => i.key);
-    const n = mk.length && section ? await moveToPrivate(mk, true, section as 1 | 2) : 0;
-    if (ik.length && section) await db.images.where('key').anyOf(ik).modify({ vault: section });
-    setBusy(false); setAdd(false); setPickF(new Set()); setPickA(new Set());
-    toast(`${n} files and ${ik.length} photos are in the Vault now. They are gone from every list outside.`, 5000);
+    setAdd(false);
+    const msgs: string[] = [];
+    try {
+      if (mk.length && section) { const m = await addMediaToVault(mk, section as 1 | 2); if (m) msgs.push(m); }
+      if (ik.length && section) { const m = await addImagesToVault(ik, section as 1 | 2); if (m) msgs.push(m); }
+    } catch (e) { msgs.push((e as Error).message || 'Moving into the Vault failed'); }
+    setBusy(false); setPickF(new Set()); setPickA(new Set());
+    if (msgs.length) toast(msgs.join(' '), 9000);
   };
   const addFolders = open ? group(open.media) : [];
   const addAlbums = open ? group(open.imgs) : [];
@@ -146,6 +155,7 @@ export function Private() {
   return (
     <Screen title="Vault" noBack actions={<button className="chip" onClick={() => lockPrivate()}><Lock size={14} />Lock</button>}>
       <>
+        {pending > 0 && cfg.security.vaultHide && <button className="mb-3 w-full rounded-2xl bg-amber-500/15 p-3 text-left text-xs text-amber-200" onClick={async () => { toast(await removePendingOriginals(section), 6000); }}><b>{pending} file(s) are still visible in the Gallery.</b> Tap to ask Android to remove the originals.</button>}
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => setAdd(true)}><Plus size={16} />Add folders to Vault</button>
           <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: section as 1 | 2 }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
@@ -179,7 +189,7 @@ export function Private() {
           {cfg.security.pin2Hash && <Row title="Remove second password" sub="Its files move into this section" onClick={async () => { if (confirm('Remove the second password? Everything in the second section moves into this section.')) { await removePin2(); toast('Second password removed'); } }} />}
         </Section>}
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
-        <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />The Vault hides folders only inside this app: they vanish from Library, Folders, Home, Search, Photos and Collections, and open only after the PIN. Files picked on the web are copied into app storage. Files that live on your phone stay where they are, so other gallery or file apps can still see them. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
+        <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />{realOk && cfg.security.vaultHide ? 'Files added from your phone are copied into this app\'s private storage and, once you allow Android to delete the originals, they are gone from the Gallery and from every other app. After that they exist only here: they are not in any backup, and uninstalling the app or clearing its data erases them. ' : 'Files are hidden inside this app only: other gallery or file apps can still see the originals' + (realOk ? ' (turn on "Also remove from Gallery" when adding)' : '') + '. '}They vanish from Library, Folders, Home, Search, Photos and Collections and open only after the PIN. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
       </>
       <Sheet open={p2} onClose={() => setP2(false)} title="Second password" tall>
         <PinPad mode="create" title="New second PIN" onSet={async (pin) => { if (await verifyPin(pin)) return 'Must differ from your main PIN'; await setPin2(pin); }} onDone={() => { setP2(false); toast('Second password saved. On the Vault PIN screen it opens its own separate section.', 5000); }} />
@@ -187,6 +197,7 @@ export function Private() {
       <Sheet open={add} onClose={() => setAdd(false)} title="Add to Vault" tall>
         {!open ? <p className="text-sm text-muted">Loading…</p> : <>
           <p className="mb-3 text-xs text-muted">Tick whole folders. Everything inside moves to the Vault and disappears from the rest of the app.</p>
+          {realOk && <div className="mb-3 rounded-2xl bg-surface2 p-1"><ToggleRow title="Also remove from Gallery" sub="Recommended. Files are copied into this app's private storage and Android asks once to delete the originals, so no other app can see them. Off = only hidden inside this app." checked={cfg.security.vaultHide} onChange={(v) => patchSettings({ security: { vaultHide: v } })} /></div>}
           {addFolders.length === 0 && addAlbums.length === 0 && <Empty text="Nothing to add. Scan or add folders first." />}
           {(['video', 'audio'] as const).map((kd) => { const fl = group(open.media.filter((m) => m.kind === kd)); return fl.length === 0 ? null : (
             <Section key={kd} title={kd === 'video' ? 'Video folders' : 'Audio folders'}>

@@ -7,7 +7,8 @@ import { Empty, Screen, Sheet, SelectRow, ToggleRow } from '../ui/ui';
 import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '../lib/history';
 import { MediaBrowser, Thumb, openMedia, usePositions } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
-import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
+import { importPicked, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
+import { addMediaToVault, takeMediaOut } from '../lib/vaultMove';
 import { toast } from '../lib/toast';
 import { fmtTime } from '../lib/util';
 import { requestVaultSection, useSecurity } from '../lib/security';
@@ -192,15 +193,15 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           {!vaultMode && <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>}
           {!vaultMode && <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>}
-          {vaultMode && <button aria-label="Move out of the Vault" className="flex items-center gap-1.5 text-sm" onClick={async () => { await moveToPrivate(keys, false); toast(`${keys.length} moved out of the Vault`); clear(); }}><Unlock size={20} />Out</button>}
+          {vaultMode && <button aria-label="Move out of the Vault" className="flex items-center gap-1.5 text-sm" onClick={async () => { const msg = await takeMediaOut(keys); toast(msg, 6000); clear(); }}><Unlock size={20} />Out</button>}
           {!vaultMode && <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>}
           {!vaultMode && <button aria-label="Move to private" onClick={async () => {
             if (!cfg.admin.features.privateFolder) return toast('Private folder is disabled by admin');
             const vs = await requestVaultSection(nav, toast); if (!vs) return;
-            const n = await moveToPrivate(keys, true, vs); toast(`${n} moved to the Vault. Open it from Home; the original file on the phone stays where it was.`, 5000); clear();
+            const msg = await addMediaToVault(keys, vs); if (msg) { toast(msg, 8000); clear(); }
           }}><Lock size={20} /></button>}
-          {keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
-          {keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
+          {!vaultMode && keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
+          {!vaultMode && keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
           {!vaultMode && dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
             const dk = keys.filter((k) => k.startsWith('ms:'));
@@ -208,7 +209,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
             try { if (await trashDeviceMedia(dk)) { await removeMedia(dk); toast(`${dk.length} file(s) moved to Trash`); clear(); } else toast('Cancelled. Nothing was deleted.'); }
             catch (e) { toast((e as Error).message || 'Could not delete', 5000); }
           }}><Trash size={20} className="text-red-400" /></button>}
-          <button aria-label="Remove from library" onClick={async () => { if (confirm(`Remove ${keys.length} item(s) from the library? Your original files on the device are not deleted.`)) { await removeMedia(keys); clear(); } }}><Trash2 size={20} className="text-red-400" /></button>
+          <button aria-label={vaultMode ? 'Delete from the Vault' : 'Remove from library'} onClick={async () => { if (confirm(vaultMode ? `Delete ${keys.length} item(s) from the Vault for good? Files stored in the Vault are erased and cannot be recovered.` : `Remove ${keys.length} item(s) from the library? Your original files on the device are not deleted.`)) { await removeMedia(keys); clear(); } }}><Trash2 size={20} className="text-red-400" /></button>
         </div>)}
 
       <Sheet open={contOpen} onClose={() => setContOpen(false)} title="Continue watching">

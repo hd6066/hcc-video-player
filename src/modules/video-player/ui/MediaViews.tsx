@@ -50,7 +50,7 @@ export function Thumb({ m, className = '', bare = false }: { m: MediaItem; class
   }, []);
   // device videos always use the sharp native picture; an old small stored picture is only the fallback if that fails
   useEffect(() => { if (visible && m.thumb && (!nativeId || nativeImg === 'bad')) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb, nativeId, nativeImg]);
-  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && m.source === 'mediastore' && live !== 'failed' && (!nativeId || nativeImg === 'bad');
+  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && (m.source === 'mediastore' || m.source === 'vault') && live !== 'failed' && (!nativeId || nativeImg === 'bad');
   useEffect(() => {
     if (!canPreview) return;
     let cancelled = false, counted = false;
