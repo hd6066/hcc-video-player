@@ -10,7 +10,7 @@ import { patchSettings, useSettings } from '../settings';
 import { importPicked, moveToPrivate, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
 import { toast } from '../lib/toast';
 import { fmtTime } from '../lib/util';
-import { hasPin, useSecurity } from '../lib/security';
+import { requestVaultSection, useSecurity } from '../lib/security';
 import { nav, q, replace, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
@@ -74,7 +74,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
   useEffect(() => { if (vaultMode && !sec.privateUnlocked) replace('/private'); }, [vaultMode, sec.privateUnlocked]);
 
   const raw = useLiveQuery(async () => {
-    if (vaultMode) return db.media.where('private').equals(1).toArray();
+    if (vaultMode) return sec.section ? db.media.where('private').equals(sec.section).toArray() : [];
     if (mode === 'recent') {
       const since = lib.recentDays ? Date.now() - lib.recentDays * 86_400_000 : 0;
       const h = await db.history.where('private').equals(0).and((r) => r.at >= since).reverse().sortBy('at');
@@ -88,10 +88,10 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
     }
     if (mode === 'favorites') return db.media.where('favorite').equals(1).and((m) => !m.private).toArray();
     return db.media.where('private').equals(0).toArray();
-  }, [mode, vaultMode, lib.recentLimit, lib.recentDays], undefined as MediaItem[] | undefined);
+  }, [mode, vaultMode, sec.section, lib.recentLimit, lib.recentDays], undefined as MediaItem[] | undefined);
 
   const items = useMemo(() => {
-    let l = (raw ?? []).filter((m) => !!m.private === vaultMode && (!kind || m.kind === kind));
+    let l = (raw ?? []).filter((m) => (vaultMode ? m.private === sec.section : !m.private) && (!kind || m.kind === kind));
     if (!vaultMode && !lib.showHidden && !folder) l = l.filter((m) => !lib.hiddenFolders.includes(m.folder));
     if (folder) l = l.filter((m) => m.folder === folder);
     if (search) l = l.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()));
@@ -101,7 +101,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       l = [...l].sort((a, b) => d * f(a, b));
     }
     return l;
-  }, [raw, kind, lib, folder, search, mode, vaultMode]);
+  }, [raw, kind, lib, folder, search, mode, vaultMode, sec.section]);
 
   const gKey = route.query.get('g');
   const posMap = usePositions();
@@ -196,8 +196,8 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           {!vaultMode && <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>}
           {!vaultMode && <button aria-label="Move to private" onClick={async () => {
             if (!cfg.admin.features.privateFolder) return toast('Private folder is disabled by admin');
-            if (!hasPin()) { toast('Create a PIN in the Vault first'); return nav('/private'); }
-            const n = await moveToPrivate(keys, true); toast(`${n} moved to the Vault. Open it from Home; the original file on the phone stays where it was.`, 5000); clear();
+            const vs = await requestVaultSection(nav, toast); if (!vs) return;
+            const n = await moveToPrivate(keys, true, vs); toast(`${n} moved to the Vault. Open it from Home; the original file on the phone stays where it was.`, 5000); clear();
           }}><Lock size={20} /></button>}
           {keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
           {keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}

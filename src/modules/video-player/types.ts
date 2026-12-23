@@ -17,7 +17,7 @@ export interface MediaItem {
   addedAt: number;
   favorite: 0 | 1;
   hidden: 0 | 1;
-  private: 0 | 1;
+  private: 0 | 1 | 2; // 0 = normal library, 1 = Vault section 1, 2 = Vault section 2 (second password)
   source: 'local' | 'url' | 'download' | 'mediastore';
   url?: string;
   authEnc?: string; // encrypted JSON of request headers for protected streams
@@ -30,8 +30,8 @@ export interface MediaItem {
   codecs?: { video: string[]; audio: string[] };
 }
 
-export interface PositionRow { key: string; position: number; duration: number; updatedAt: number; completed: 0 | 1; private: 0 | 1 }
-export interface HistoryRow { id?: number; key: string; at: number; private: 0 | 1 }
+export interface PositionRow { key: string; position: number; duration: number; updatedAt: number; completed: 0 | 1; private: 0 | 1 | 2 }
+export interface HistoryRow { id?: number; key: string; at: number; private: 0 | 1 | 2 }
 export interface Playlist { id?: number; name: string; keys: string[]; createdAt: number }
 export interface Bookmark { id?: number; key: string; t: number; label: string; kind: 'bookmark' | 'doubt' | 'chapter' | 'revise' | 'comment'; text?: string; author?: string; createdAt: number }
 export interface Note { id?: number; key: string; t: number | null; text: string; createdAt: number }
@@ -52,4 +52,4 @@ export interface AiCacheRow { id: string; result: unknown; at: number }
 export interface Collection { id?: number; name: string; keys: string[]; playlistIds: number[]; createdAt: number }
 
 /** A photo / picture from the phone gallery (separate from videos so video filters and queries are untouched). */
-export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1; vault?: 0 | 1 }
+export interface ImageItem { key: string; name: string; ext: string; size: number; width: number; height: number; lastModified: number; addedAt: number; folder: string; mime: string; url: string; thumb: string; favorite: 0 | 1; vault?: 0 | 1 | 2 }

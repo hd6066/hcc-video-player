@@ -4,7 +4,7 @@ import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInpu
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
 import { nav, replace, useBackGuard, useKept, useRoute } from '../lib/router';
-import { useSecurity, vaultReady } from '../lib/security';
+import { useSecurity, requestVaultSection } from '../lib/security';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
@@ -46,7 +46,7 @@ const mp = (i: ImageItem) => (i.width * i.height) / 1e6;
 export function Images() {
   const vaultMode = useRoute().query.get('vault') === '1';
   const sec = useSecurity();
-  const all = useLiveQuery(async () => (await db.images.toArray()).filter((i) => (i.vault === 1) === vaultMode), [vaultMode], [] as ImageItem[]);
+  const all = useLiveQuery(async () => (await db.images.toArray()).filter((i) => (vaultMode ? i.vault === sec.section : !i.vault)), [vaultMode, sec.section], [] as ImageItem[]);
   useEffect(() => { if (vaultMode && !sec.privateUnlocked) replace('/private'); }, [vaultMode, sec.privateUnlocked]);
   const [view, setView] = useKept<'grid' | 'list' | 'cards'>('img.view', 'grid');
   const [group, setGroup] = useKept<GroupBy>('img.group', 'none');
@@ -190,7 +190,7 @@ export function Images() {
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && selKeys.length === 1],
             vaultMode
               ? [<Unlock size={18} />, 'Move out', async () => { await db.images.where('key').anyOf(selKeys).modify({ vault: 0 }); toast(`${selKeys.length} photo(s) moved out of the Vault`); clear(); }, true]
-              : [<Lock size={18} />, 'Vault', async () => { if (!vaultReady(nav, toast)) return; await db.images.where('key').anyOf(selKeys).modify({ vault: 1 }); toast(`${selKeys.length} photo(s) moved to the Vault. They are hidden everywhere in the app (the originals stay in your phone gallery).`, 5000); clear(); }, true],
+              : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; await db.images.where('key').anyOf(selKeys).modify({ vault: vs }); toast(`${selKeys.length} photo(s) moved to the Vault. They are hidden everywhere in the app (the originals stay in your phone gallery).`, 5000); clear(); }, true],
             ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
             [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],

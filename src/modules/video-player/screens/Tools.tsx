@@ -13,7 +13,7 @@ import { q } from '../lib/router';
 import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
 import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
-import { hasPin, lockPrivate, unlockPrivate, useSecurity } from '../lib/security';
+import { hasPin, lockPrivate, removePin2, setPin2, unlockPrivate, useSecurity, verifyPin } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { useSettings } from '../settings';
@@ -105,18 +105,20 @@ const lastSeg = (f: string) => f.split('/').filter(Boolean).pop() || f;
 export function Private() {
   const sec = useSecurity();
   const cfg = useSettings();
-  const items = useLiveQuery(() => db.media.where('private').equals(1).toArray(), [], [] as MediaItem[]);
-  const photos = useLiveQuery(async () => (await db.images.toArray()).filter((i) => i.vault === 1), [], [] as ImageItem[]);
-  const hist = useLiveQuery(() => db.history.where('private').equals(1).reverse().limit(30).toArray(), [], []);
+  const section = sec.section;
+  const items = useLiveQuery(() => (section ? db.media.where('private').equals(section).toArray() : Promise.resolve([] as MediaItem[])), [section], [] as MediaItem[]);
+  const photos = useLiveQuery(async () => (section ? (await db.images.toArray()).filter((i) => i.vault === section) : []), [section], [] as ImageItem[]);
+  const hist = useLiveQuery(async () => { if (!section) return []; const ks = new Set((await db.media.where('private').equals(section).primaryKeys()) as string[]); return (await db.history.where('private').above(0).reverse().sortBy('at')).filter((h) => ks.has(h.key)).slice(0, 30); }, [section], []);
+  const [p2, setP2] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<VTab>('video');
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [add, setAdd] = useState(false);
   const [pickF, setPickF] = useState<Set<string>>(new Set());
   const [pickA, setPickA] = useState<Set<string>>(new Set());
-  const open = useLiveQuery(async () => (add ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => i.vault !== 1) } : null), [add], null);
+  const open = useLiveQuery(async () => (add ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => !i.vault) } : null), [add], null);
   if (!cfg.admin.features.privateFolder) return <Screen title="Vault"><Empty text="The Vault is disabled by the administrator." /></Screen>;
-  if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad onDone={unlockPrivate} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p></Screen>;
+  if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad vault onDone={(sc) => unlockPrivate(sc ?? 1)} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p></Screen>;
 
   const vids = items.filter((m) => m.kind === 'video'), auds = items.filter((m) => m.kind === 'audio');
   const group = <T extends { folder: string }>(l: T[]) => { const g = new Map<string, T[]>(); for (const m of l) g.set(m.folder, [...(g.get(m.folder) ?? []), m]); return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })); };
@@ -132,8 +134,8 @@ export function Private() {
     setBusy(true);
     const mk = open.media.filter((m) => pickF.has(`${m.kind}|${m.folder}`)).map((m) => m.key);
     const ik = open.imgs.filter((i) => pickA.has(i.folder)).map((i) => i.key);
-    const n = mk.length ? await moveToPrivate(mk, true) : 0;
-    if (ik.length) await db.images.where('key').anyOf(ik).modify({ vault: 1 });
+    const n = mk.length && section ? await moveToPrivate(mk, true, section as 1 | 2) : 0;
+    if (ik.length && section) await db.images.where('key').anyOf(ik).modify({ vault: section });
     setBusy(false); setAdd(false); setPickF(new Set()); setPickA(new Set());
     toast(`${n} files and ${ik.length} photos are in the Vault now. They are gone from every list outside.`, 5000);
   };
@@ -146,7 +148,7 @@ export function Private() {
       <>
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => setAdd(true)}><Plus size={16} />Add folders to Vault</button>
-          <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: true }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: section as 1 | 2 }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
         </div>
         <div className="mb-3 flex gap-2">{([['video', <Film size={14} key="v" />, 'Videos', vids.length], ['audio', <Music size={14} key="a" />, 'Audio', auds.length], ['photo', <ImageIcon size={14} key="p" />, 'Photos', photos.length]] as const).map(([v, ic, l, n]) => <button key={v} className={`chip flex-1 justify-center ${tab === v ? 'chip-on' : ''}`} onClick={() => setTab(v)}>{ic}{l} ({n})</button>)}</div>
         {tab !== 'photo' && cur.length > 0 && <button className="btn btn-primary mb-3 w-full" onClick={() => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1`)}><Play size={16} />Open all Vault {tab === 'audio' ? 'audio' : 'videos'} ({cur.length}): search, sort, group</button>}
@@ -172,9 +174,16 @@ export function Private() {
                 <button className="chip" onClick={() => { if (confirm(`Move "${lastSeg(f)}" (${l.length} photos) out of the Vault?`)) void outAlbum(f, l); }}><Unlock size={13} />Out</button>
               </div>))}</div>)}
         </>}
+        {section === 1 && <Section title="Vault passwords">
+          <Row title={cfg.security.pin2Hash ? 'Change second password' : 'Add a second password'} sub={cfg.security.pin2Hash ? 'Opens a separate section. Files here never show there.' : 'A second PIN that opens a different, separate section. Whichever PIN you type decides which section opens.'} onClick={() => setP2(true)} />
+          {cfg.security.pin2Hash && <Row title="Remove second password" sub="Its files move into this section" onClick={async () => { if (confirm('Remove the second password? Everything in the second section moves into this section.')) { await removePin2(); toast('Second password removed'); } }} />}
+        </Section>}
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
         <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />The Vault hides folders only inside this app: they vanish from Library, Folders, Home, Search, Photos and Collections, and open only after the PIN. Files picked on the web are copied into app storage. Files that live on your phone stay where they are, so other gallery or file apps can still see them. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
       </>
+      <Sheet open={p2} onClose={() => setP2(false)} title="Second password" tall>
+        <PinPad mode="create" title="New second PIN" onSet={async (pin) => { if (await verifyPin(pin)) return 'Must differ from your main PIN'; await setPin2(pin); }} onDone={() => { setP2(false); toast('Second password saved. On the Vault PIN screen it opens its own separate section.', 5000); }} />
+      </Sheet>
       <Sheet open={add} onClose={() => setAdd(false)} title="Add to Vault" tall>
         {!open ? <p className="text-sm text-muted">Loading…</p> : <>
           <p className="mb-3 text-xs text-muted">Tick whole folders. Everything inside moves to the Vault and disappears from the rest of the app.</p>

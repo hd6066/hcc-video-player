@@ -119,7 +119,8 @@ async function partialHash(f: Blob): Promise<string> {
 const COPY_LIMIT = 2 * 1024 ** 3;
 
 export interface ImportResult { added: number; skipped: number; subs: number; unsupported: number }
-export async function importPicked(items: PickedFile[], onProgress?: (p: ImportProgress | null) => void, opts: { private?: boolean } = {}): Promise<ImportResult> {
+export async function importPicked(items: PickedFile[], onProgress?: (p: ImportProgress | null) => void, opts: { private?: boolean | 1 | 2 } = {}): Promise<ImportResult> {
+  const sect: 0 | 1 | 2 = opts.private === 2 ? 2 : opts.private ? 1 : 0;
   const res: ImportResult = { added: 0, skipped: 0, subs: 0, unsupported: 0 };
   const media = items.filter((i) => ['video', 'audio'].includes(kindOf(i.file.name) ?? ''));
   const subs = items.filter((i) => kindOf(i.file.name) === 'sub');
@@ -135,7 +136,7 @@ export async function importPicked(items: PickedFile[], onProgress?: (p: ImportP
     memFiles.set(key, f);
     const existing = await db.media.get(key);
     added.set(key, { key, folder: it.folder, base: baseName(f.name) });
-    if (existing) { res.skipped++; if (!existing.private && opts.private) await db.media.update(key, { private: 1 }); return; }
+    if (existing) { res.skipped++; if (!existing.private && sect) await db.media.update(key, { private: sect }); return; }
     const meta = await loadMeta(f, kind);
     const shouldCopy = opts.private || mode === 'copy' || (mode === 'auto' && !it.handle);
     let stored: 0 | 1 = 0;
@@ -144,7 +145,7 @@ export async function importPicked(items: PickedFile[], onProgress?: (p: ImportP
     const row: MediaItem = {
       key, name: f.name, kind, size: f.size, duration: meta.duration, width: meta.width, height: meta.height,
       lastModified: f.lastModified, folder: it.folder || 'Imported', ext: extOf(f.name), mime: f.type || mimeOf(extOf(f.name)),
-      addedAt: Date.now(), favorite: 0, hidden: 0, private: opts.private ? 1 : 0, source: 'local', stored,
+      addedAt: Date.now(), favorite: 0, hidden: 0, private: sect, source: 'local', stored,
       thumb: meta.thumb, hash: await partialHash(f).catch(() => undefined), unsupported: meta.ok ? 0 : 1, playCount: 0, lastPlayed: 0,
     };
     await db.media.put(row);
@@ -233,7 +234,7 @@ export async function removeMedia(keys: string[]) {
 }
 
 /** Copy bytes into app storage and flag private. Original file on the device is NOT touched (web apps cannot delete it). */
-export async function moveToPrivate(keys: string[], toPrivate = true): Promise<number> {
+export async function moveToPrivate(keys: string[], toPrivate = true, section: 1 | 2 = 1): Promise<number> {
   if (!toPrivate) { await moveOutOfPrivate(keys); return keys.length; }
   let n = 0;
   for (const k of keys) {
@@ -244,12 +245,12 @@ export async function moveToPrivate(keys: string[], toPrivate = true): Promise<n
       if (!blob) { toast(`Could not read ${m.name}`); continue; }
       await db.blobs.put({ key: k, blob }); await db.handles.delete(k);
     }
-    await db.media.update(k, m.source === 'mediastore' ? { private: 1 } : { private: 1, stored: m.source === 'url' ? 0 : 1 });
+    await db.media.update(k, m.source === 'mediastore' ? { private: section } : { private: section, stored: m.source === 'url' ? 0 : 1 });
     n++;
   }
   // resume points and play history of these files must vanish from Continue watching / Recent outside the Vault too
-  await db.positions.where('key').anyOf(keys).modify({ private: 1 });
-  await db.history.where('key').anyOf(keys).modify({ private: 1 });
+  await db.positions.where('key').anyOf(keys).modify({ private: section });
+  await db.history.where('key').anyOf(keys).modify({ private: section });
   return n;
 }
 

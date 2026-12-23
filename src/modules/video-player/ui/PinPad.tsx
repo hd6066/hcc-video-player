@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Delete, Lock } from 'lucide-react';
-import { setPin, verifyPin, hasPin, pinFailed, pinSucceeded, pinLockedForSec, biometricUnlock } from '../lib/security';
+import { setPin, verifyPin, verifyPin2, vaultSectionFor, hasPin, hasPin2, pinFailed, pinSucceeded, pinLockedForSec, biometricUnlock } from '../lib/security';
 import { getSettings } from '../settings';
 
 /** mode "verify" checks the stored PIN; "create" asks twice and stores a PBKDF2 hash. */
-export function PinPad({ mode, title, onDone }: { mode?: 'verify' | 'create'; title?: string; onDone: () => void }) {
+/** vault: the entered PIN may be the main PIN (section 1) or the second PIN (section 2); onDone gets the section.
+ *  onSet: create mode stores the new PIN elsewhere (used for the second password); it returns an error text or nothing. */
+export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' | 'create'; title?: string; onDone: (section?: 1 | 2) => void; vault?: boolean; onSet?: (pin: string) => Promise<string | void> }) {
   const m = mode ?? (hasPin() ? 'verify' : 'create');
   const [pin, setP] = useState('');
   const [first, setFirst] = useState('');
@@ -13,7 +15,7 @@ export function PinPad({ mode, title, onDone }: { mode?: 'verify' | 'create'; ti
   const [wait, setWait] = useState(pinLockedForSec());
   useEffect(() => { if (!wait) return; const t = setInterval(() => setWait(pinLockedForSec()), 1000); return () => clearInterval(t); }, [wait]);
   const bio = m === 'verify' && getSettings().security.biometric;
-  const tryBio = async () => { if (await biometricUnlock()) onDone(); };
+  const tryBio = async () => { if (await biometricUnlock()) onDone(1); };
   useEffect(() => { if (bio) void tryBio(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   const press = async (d: string) => {
@@ -24,10 +26,16 @@ export function PinPad({ mode, title, onDone }: { mode?: 'verify' | 'create'; ti
     if (pin.length < len) return setMsg(`Use at least ${len} digits`);
     if (m === 'verify') {
       if (pinLockedForSec() > 0) { setWait(pinLockedForSec()); return; }
-      if (await verifyPin(pin)) { pinSucceeded(); onDone(); }
+      const sec = vault ? await vaultSectionFor(pin) : (await verifyPin(pin)) ? 1 : 0;
+      if (sec) { pinSucceeded(); onDone(sec); }
       else { const r = pinFailed(); setP(''); setWait(pinLockedForSec()); setMsg(r.wait ? `Too many wrong tries. Wait ${r.wait}s.` : `Wrong PIN (${Math.max(0, 5 - r.tries)} tries before a delay)`); }
     } else if (!first) { setFirst(pin); setP(''); setMsg('Re-enter PIN to confirm'); }
-    else if (first === pin) { await setPin(pin); onDone(); }
+    else if (first === pin) {
+      if (onSet) { const err = await onSet(pin); if (err) { setFirst(''); setP(''); setMsg(err); return; } }
+      else if (hasPin2() && await verifyPin2(pin)) { setFirst(''); setP(''); setMsg('Choose a different PIN'); return; }
+      else await setPin(pin);
+      onDone();
+    }
     else { setFirst(''); setP(''); setMsg('PINs did not match. Start again.'); }
   };
 

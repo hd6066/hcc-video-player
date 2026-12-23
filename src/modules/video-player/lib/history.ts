@@ -5,7 +5,7 @@ const DAY = 86_400_000;
 const HARD_CAP = 2000; // rows kept in total, so the table never grows without bound
 
 /** Records one play. Honours the "Save watch history" switch of the Recently played screen. */
-export async function recordHistory(key: string, priv: 0 | 1): Promise<void> {
+export async function recordHistory(key: string, priv: 0 | 1 | 2): Promise<void> {
   if (!getSettings().library.keepHistory) return;
   await db.history.add({ key, at: Date.now(), private: priv });
   const n = await db.history.count();

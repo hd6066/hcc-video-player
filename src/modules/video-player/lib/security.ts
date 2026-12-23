@@ -3,8 +3,11 @@ import { getSettings, patchSettings } from '../settings';
 import { Capacitor } from '@capacitor/core';
 import { checkPin, hashPin } from './crypto';
 import { nativeShell } from './mediastore';
+import { db } from '../db';
 
-let privateUnlocked = false;
+// Vault: 0 = locked, 1 = section opened with the main PIN, 2 = section opened with the second PIN.
+let vaultSection: 0 | 1 | 2 = 0;
+let pinRequest: { resolve: (s: 0 | 1 | 2) => void } | null = null;
 let appLocked = false;
 let hiddenAt = 0;
 const ls = new Set<() => void>();
@@ -19,6 +22,30 @@ export async function setPin(pin: string) {
 export async function verifyPin(pin: string) {
   const s = getSettings().security;
   return s.pinHash ? checkPin(pin, s.pinSalt, s.pinHash) : false;
+}
+/* ---- second Vault password: opens a separate Vault section; it never opens the app lock or settings ---- */
+export const hasPin2 = () => !!getSettings().security.pin2Hash;
+export async function setPin2(pin: string) {
+  const r = await hashPin(pin);
+  patchSettings({ security: { pin2Hash: r.hash, pin2Salt: r.salt } });
+}
+export async function verifyPin2(pin: string) {
+  const s = getSettings().security;
+  return s.pin2Hash ? checkPin(pin, s.pin2Salt, s.pin2Hash) : false;
+}
+/** Which Vault section a PIN opens: 1 (main PIN), 2 (second PIN) or 0 (neither). */
+export async function vaultSectionFor(pin: string): Promise<0 | 1 | 2> {
+  if (await verifyPin(pin)) return 1;
+  if (await verifyPin2(pin)) return 2;
+  return 0;
+}
+/** Second password removed: its files join section 1 so nothing is lost. */
+export async function removePin2() {
+  patchSettings({ security: { pin2Hash: '', pin2Salt: '' } });
+  await db.media.where('private').equals(2).modify({ private: 1 });
+  await db.positions.where('private').equals(2).modify({ private: 1 });
+  await db.history.where('private').equals(2).modify({ private: 1 });
+  await db.images.toCollection().filter((i) => i.vault === 2).modify({ vault: 1 });
 }
 /* ---- wrong-PIN lockout: 5 free tries, then 30 s, doubling up to 15 min. Stored locally, so it slows guessing in the app UI;
  *      it cannot stop someone who copies the app data off the device. ---- */
@@ -42,10 +69,12 @@ export async function biometricUnlock(): Promise<boolean> {
 
 export function clearPin() {
   patchSettings({ security: { pinHash: '', pinSalt: '', appLock: false, biometric: false } });
-  privateUnlocked = false; appLocked = false; emit();
+  void removePin2();
+  vaultSection = 0; appLocked = false; emit();
 }
-export const unlockPrivate = () => { privateUnlocked = true; emit(); };
-export const lockPrivate = () => { if (privateUnlocked) { privateUnlocked = false; emit(); } };
+export const unlockPrivate = (section: 1 | 2 = 1) => { vaultSection = section; emit(); };
+export const lockPrivate = () => { if (vaultSection) { vaultSection = 0; emit(); } };
+export const currentVaultSection = () => vaultSection;
 export const unlockApp = () => { appLocked = false; emit(); };
 export const lockAppNow = () => { if (hasPin()) { appLocked = true; emit(); } };
 
@@ -63,12 +92,16 @@ export function initAppLock() {
 }
 
 export function useSecurity() {
-  const v = useSyncExternalStore((cb) => { ls.add(cb); return () => ls.delete(cb); }, () => (privateUnlocked ? 1 : 0) | (appLocked ? 2 : 0));
-  return { privateUnlocked: !!(v & 1), appLocked: !!(v & 2) };
+  const v = useSyncExternalStore((cb) => { ls.add(cb); return () => ls.delete(cb); }, () => vaultSection | (appLocked ? 4 : 0) | (pinRequest ? 8 : 0));
+  const section = (v & 3) as 0 | 1 | 2;
+  return { privateUnlocked: section > 0, section, appLocked: !!(v & 4), pinRequest: !!(v & 8) };
 }
 
-/** True when files can be put into the Vault (a PIN exists). Adding needs no unlock, because it shows nothing; opening the Vault does. */
-export function vaultReady(nav: (to: string) => void, toast: (m: string) => void): boolean {
-  if (!hasPin()) { toast('Create a PIN in the Vault first'); nav('/private'); return false; }
-  return true;
+/** Which Vault section new files go to. Inside the Vault it is the open section; from anywhere else a small PIN box asks, and the PIN decides
+ *  the section (main PIN = section 1, second PIN = section 2). Returns 0 when cancelled or when no PIN exists yet. */
+export function requestVaultSection(nav: (to: string) => void, toast: (m: string) => void): Promise<0 | 1 | 2> {
+  if (!hasPin()) { toast('Create a PIN in the Vault first'); nav('/private'); return Promise.resolve(0); }
+  if (vaultSection) return Promise.resolve(vaultSection);
+  return new Promise((resolve) => { pinRequest?.resolve(0); pinRequest = { resolve }; emit(); });
 }
+export function answerVaultRequest(s: 0 | 1 | 2) { const r = pinRequest; pinRequest = null; emit(); r?.resolve(s); }

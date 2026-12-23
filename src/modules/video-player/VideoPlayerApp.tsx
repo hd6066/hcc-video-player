@@ -15,7 +15,7 @@ import { PlayerHost } from './ui/PlayerHost';
 import { PlayerScreen } from './ui/PlayerScreen';
 import { MiniBar } from './screens/AudioPlayer';
 import { PinPad } from './ui/PinPad';
-import { Toasts } from './ui/ui';
+import { Sheet, Toasts } from './ui/ui';
 import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer } from './engine/player';
 import { setBackgroundGate } from './lib/mediastore';
@@ -26,7 +26,7 @@ import { getSettings, patchSettings } from './settings';
 import { Capacitor } from '@capacitor/core';
 import { toast } from './lib/toast';
 import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
-import { useSecurity, lockPrivate } from './lib/security';
+import { useSecurity, lockPrivate, answerVaultRequest } from './lib/security';
 
 function Splash() {
   return (
@@ -194,6 +194,7 @@ export function VideoPlayerApp() {
           })}
         </nav>
       )}
+      <Sheet open={sec.pinRequest} onClose={() => answerVaultRequest(0)} title="Vault PIN" tall><PinPad vault title="Enter your Vault PIN" onDone={(sc) => answerVaultRequest(sc ?? 1)} /></Sheet>
       <Toasts />
       {splash && <Splash />}
     </div>
