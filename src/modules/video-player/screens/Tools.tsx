@@ -7,8 +7,8 @@ import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
-import { addImagesToVault, addMediaToVault, pendingOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
-import { vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
+import { addImagesToVault, addMediaToVault, pendingOriginals, reconcileOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
+import { V, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
 import { q } from '../lib/router';
@@ -114,6 +114,7 @@ export function Private() {
   const [p2, setP2] = useState(false);
   const [realOk, setRealOk] = useState(false);
   useEffect(() => { void vaultNativeAvailable().then(setRealOk); }, []);
+  useEffect(() => { if (section) void vaultNativeAvailable().then((ok) => { if (ok) void reconcileOriginals(section); }); }, [section]);
   const pending = useLiveQuery(() => pendingOriginals(section), [section, items.length, photos.length], 0);
   const soft = useLiveQuery(() => softHidden(section), [section, items.length, photos.length], { media: [] as string[], photos: [] as string[] });
   const [chk, setChk] = useState(false);
@@ -199,11 +200,13 @@ export function Private() {
         <Section title="Vault storage">
           <Row title="Storage check" sub={realOk ? 'Real removal from the Gallery is ready. Tap to see details and the last moves.' : 'Real removal is NOT active. Tap to see why.'} onClick={async () => {
             const st = await vaultStatus(); await vaultNativeAvailable();
+            let stage = ''; try { stage = (await V.vaultCheck({ items: [] })).stage; } catch { stage = '(not available in this build)'; }
             const lines = [
               `Engine: ${realOk ? `ready (Android SDK ${st.sdk}, ${st.freeMB} MB free)` : `NOT active. ${vaultWhyNot() || st.error}`}`,
               `Switch "Also remove from Gallery": ${cfg.security.vaultHide ? 'ON' : 'OFF'}`,
               `Hidden only inside the app (originals still in the Gallery): ${soft.media.length} file(s), ${soft.photos.length} photo(s)`,
               `Waiting for Android's delete dialog: ${pending}`,
+              `Last Android delete request: ${stage}`,
               '', 'Last moves:', ...(vlogRead().length ? vlogRead() : ['(none yet)']),
             ];
             setChkText(lines.join('\n')); setChk(true);

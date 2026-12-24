@@ -48,20 +48,50 @@ export async function addMediaToVault(keys: string[], section: 1 | 2): Promise<s
 }
 
 /** Asks Android to delete the originals of files that are already safe inside the Vault. */
-async function removeOriginals(keys: string[], kindOf: (k: string) => string, photos = false): Promise<string> {
-  try {
-    vlog(`asking Android to delete ${keys.length} original(s)`);
-    const d = await V.vaultDeleteOriginals({ items: keys.map((k) => ({ kind: kindOf(k), id: idOfKey(k) })) });
-    vlog(`Android answered: ok=${d.ok}${d.already ? ' (nothing left to delete)' : ''}`);
-    if (d.ok) {
-      for (const k of keys) await (photos ? db.images.update(k, { vaultOrig: 0 }) : db.media.update(k, { vaultOrig: 0 }));
-      return d.already ? ' Android found no originals to delete (they were already gone, or this app cannot see them).' : ' Removed from the Gallery.';
+type DelItem = { kind: string; id: number };
+type DelState = 'ok' | 'already' | 'refused' | 'gone' | 'noanswer';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Asks Android to delete the originals and does not rely on its answer alone: while the system box is open (or when it never
+ * shows, because Android may skip it for files this app owns) the app also checks every 1.5 s whether the originals are gone.
+ */
+async function askAndroidToDelete(items: DelItem[]): Promise<DelState> {
+  let stop = false;
+  const answer = V.vaultDeleteOriginals({ items }).then(
+    (d): DelState => (d.ok ? (d.already ? 'already' : 'ok') : 'refused'),
+    (e: unknown): DelState => { if (stop) return 'noanswer'; throw e; },
+  );
+  const watch = (async (): Promise<DelState> => {
+    for (let i = 0; i < 60 && !stop; i++) {
+      await sleep(1500);
+      try { const c = await V.vaultCheck({ items }); if (!stop && c.exist.length === 0) return 'gone'; } catch { /* plugin without vaultCheck: rely on the answer */ }
     }
-    return ' You tapped "Don\'t allow", so the originals are still in the Gallery. The files are hidden inside the app; use "Remove originals from Gallery" in the Vault to try again.';
-  } catch (e) { vlog(`delete request failed: ${(e as Error).message}`); return ` The originals could not be removed: ${(e as Error).message}`; }
+    return 'noanswer';
+  })();
+  try { return await Promise.race([answer, watch]); } finally { stop = true; }
 }
 
-/** Retry for files whose originals are still in the Gallery (the person declined the Android dialog). */
+async function stageNote(items: DelItem[]): Promise<string> {
+  try { return (await V.vaultCheck({ items: [] })).stage; } catch { return ''; }
+}
+
+async function clearOrig(keys: string[], photos: boolean): Promise<void> {
+  for (const k of keys) await (photos ? db.images.update(k, { vaultOrig: 0 }) : db.media.update(k, { vaultOrig: 0 }));
+}
+
+async function removeOriginals(keys: string[], kindOf: (k: string) => string, photos = false): Promise<string> {
+  try {
+    const items = keys.map((k) => ({ kind: kindOf(k), id: idOfKey(k) }));
+    vlog(`asking Android to delete ${keys.length} original(s)`);
+    const st = await askAndroidToDelete(items);
+    vlog(`result: ${st}; Android side: ${await stageNote(items)}`);
+    if (st === 'ok' || st === 'gone') { await clearOrig(keys, photos); return ' Removed from the Gallery.'; }
+    if (st === 'already') { await clearOrig(keys, photos); return ' Android found no originals to delete (they were already gone, or this app cannot see them).'; }
+    if (st === 'refused') return ' You tapped "Don\'t allow", so the originals are still in the Gallery. The files are hidden inside the app; tap the amber banner in the Vault to try again.';
+    return ' Android did not answer, and the originals are still there. The files are hidden inside the app; tap the amber banner in the Vault to try again.';
+  } catch (e) { vlog(`delete request failed: ${(e as Error).message}`); return ` The originals could not be removed: ${(e as Error).message}`; }
+}
 export async function removePendingOriginals(section: number): Promise<string> {
   const media = await db.media.where('private').equals(section).filter((m) => m.source === 'vault' && m.vaultOrig === 1).toArray();
   const imgs = (await db.images.toArray()).filter((i) => i.vault === section && !!i.vaultFile && i.vaultOrig === 1);
@@ -69,8 +99,11 @@ export async function removePendingOriginals(section: number): Promise<string> {
   let msg = '';
   try {
     const items = [...media.map((m) => ({ kind: m.kind, id: idOfKey(m.key) })), ...imgs.map((i) => ({ kind: 'image', id: idOfKey(i.key) }))];
-    const d = await V.vaultDeleteOriginals({ items });
-    if (!d.ok) return 'Cancelled. The originals are still in the Gallery.';
+    vlog(`retry: asking Android to delete ${items.length} original(s)`);
+    const st = await askAndroidToDelete(items);
+    vlog(`result: ${st}; Android side: ${await stageNote(items)}`);
+    if (st === 'refused') return 'Cancelled. The originals are still in the Gallery.';
+    if (st === 'noanswer') return 'Android did not answer. The originals are still in the Gallery.';
     for (const m of media) await db.media.update(m.key, { vaultOrig: 0 });
     for (const i of imgs) await db.images.update(i.key, { vaultOrig: 0 });
     msg = `Removed ${media.length + imgs.length} original(s) from the Gallery.`;
@@ -165,4 +198,20 @@ export async function upgradeSoftHidden(section: 1 | 2): Promise<string> {
   if (s.media.length) { const m = await addMediaToVault(s.media, section); if (m) parts.push(m); }
   if (s.photos.length) { const m = await addImagesToVault(s.photos, section); if (m) parts.push(m); }
   return parts.join(' ') || 'Nothing to move.';
+}
+
+/** Opens the Vault: any file whose original is no longer in the Gallery (deleted without an answer reaching the app) stops counting as "still visible". */
+export async function reconcileOriginals(section: number): Promise<void> {
+  if (!section) return;
+  try {
+    const media = await db.media.where('private').equals(section).filter((m) => m.source === 'vault' && m.vaultOrig === 1).toArray();
+    const imgs = (await db.images.toArray()).filter((i) => i.vault === section && !!i.vaultFile && i.vaultOrig === 1);
+    if (!media.length && !imgs.length) return;
+    const items = [...media.map((m) => ({ kind: m.kind, id: idOfKey(m.key) })), ...imgs.map((i) => ({ kind: 'image', id: idOfKey(i.key) }))];
+    const c = await V.vaultCheck({ items });
+    const left = new Set(c.exist);
+    for (const m of media) if (!left.has(idOfKey(m.key))) await db.media.update(m.key, { vaultOrig: 0 });
+    for (const i of imgs) if (!left.has(idOfKey(i.key))) await db.images.update(i.key, { vaultOrig: 0 });
+    vlog(`checked ${items.length} original(s): ${c.exist.length} still in the Gallery`);
+  } catch { /* plugin without vaultCheck */ }
 }

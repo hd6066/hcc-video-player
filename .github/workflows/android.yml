@@ -72,12 +72,14 @@ jobs:
         run: |
           cd android && chmod +x gradlew
           # Retries only when the failure is a download problem (not a code error).
+          DLFAIL=0
           build() {
-            for i in 1 2 3; do
-              if ./gradlew assembleDebug --no-daemon > ../build1.log 2>&1; then return 0; fi
-              if grep -qE "Could not resolve|Could not GET|Read timed out|Connection reset|Could not HEAD" ../build1.log; then
-                echo "::warning::Download problem on attempt $i, retrying..."; sleep 20
-              else return 1; fi
+            for i in 1 2 3 4; do
+              if ./gradlew assembleDebug --no-daemon > ../build1.log 2>&1; then DLFAIL=0; return 0; fi
+              if grep -qE "Could not resolve|Could not GET|Read timed out|Connection reset|Could not HEAD|Connect timed out|Remote host terminated|Premature end|Received status code 5" ../build1.log; then
+                DLFAIL=1
+                echo "::warning::Download problem on attempt $i, retrying..."; sleep $((20 * i))
+              else DLFAIL=0; return 1; fi
             done
             return 1
           }
@@ -85,6 +87,11 @@ jobs:
           if build; then
             echo "Built with the native Media3 player."
           else
+            if [ "$DLFAIL" = "1" ]; then
+              echo "::error::The build failed only because dependencies could not be downloaded (network problem on the runner). Nothing was dropped. Just re-run the workflow."
+              grep -E "Could not resolve|Could not GET|What went wrong" -A4 ../build1.log | head -30
+              exit 1
+            fi
             echo "::warning::The first build FAILED. First errors follow."
             grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
             DONE=0
@@ -99,6 +106,7 @@ jobs:
             if [ -n "$DROP" ]; then
               echo "::warning::Optional parts have errors; retrying without:$DROP (native player kept)."
               if build; then echo "Built with the native Media3 player."; for d in $DROP; do echo "$d: NOT INCLUDED (see warning above)"; done; DONE=1; fi
+              if [ "$DONE" = "0" ] && [ "$DLFAIL" = "1" ]; then echo "::error::Network problem while retrying. Just re-run the workflow."; exit 1; fi
             fi
             # Step 3: the native player goes too.
             if [ "$DONE" = "0" ]; then

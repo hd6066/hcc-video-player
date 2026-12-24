@@ -7,6 +7,7 @@ interface VaultPlugin {
   vaultFree(): Promise<{ free: number; sdk: number }>;
   vaultCopyIn(o: { items: { key: string; kind: string; id: number; name: string; size: number }[] }): Promise<{ items: { key: string; file: string; path: string; size: number }[]; failed: string[] }>;
   vaultDeleteOriginals(o: { items: { kind: string; id: number }[] }): Promise<{ ok: boolean; already?: boolean }>;
+  vaultCheck(o: { items: { kind: string; id: number }[] }): Promise<{ exist: number[]; stage: string }>;
   vaultCopyOut(o: { items: { key: string; kind: string; file: string; name: string; mime: string; rel: string; origId: number }[] }): Promise<{ items: { key: string; newId: number; folder: string }[]; failed: string[] }>;
   vaultRemove(o: { files: string[] }): Promise<{ removed: number }>;
   addListener(name: 'vaultProgress', cb: (e: { done: number; total: number; name: string }) => void): Promise<{ remove: () => Promise<void> }>;

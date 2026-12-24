@@ -38,6 +38,12 @@ public class HccVaultPlugin extends Plugin {
     public static final int REQ_DELETE = 7320;
     private static PluginCall pendingDelete;
     private static volatile boolean busy = false;
+    /** What happened to the last system delete request; shown in the Vault's Storage check. */
+    private static volatile String lastDelete = "no request yet";
+
+    private static String now() {
+        return new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date());
+    }
 
     static File vaultDir(android.content.Context c) {
         File d = new File(c.getFilesDir(), "vault");
@@ -217,6 +223,7 @@ public class HccVaultPlugin extends Plugin {
             }
             PendingIntent pi = MediaStore.createDeleteRequest(cr, uris);
             pendingDelete = call;
+            lastDelete = "request for " + uris.size() + " file(s) sent to Android at " + now();
             getActivity().startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
         } catch (Exception e) {
             pendingDelete = null;
@@ -228,10 +235,34 @@ public class HccVaultPlugin extends Plugin {
     public static void onDeleteResult(int resultCode) {
         PluginCall c = pendingDelete;
         pendingDelete = null;
+        lastDelete = "Android answered " + (resultCode == Activity.RESULT_OK ? "OK" : "refused/cancelled (code " + resultCode + ")") + " at " + now() + (c == null ? " but no call was waiting (the page was reloaded?)" : "");
         if (c == null) return;
         JSObject o = new JSObject();
         o.put("ok", resultCode == Activity.RESULT_OK);
         c.resolve(o);
+    }
+
+    /** Which of these originals are still in the Gallery (by MediaStore id), plus the state of the last delete request. */
+    @PluginMethod
+    public void vaultCheck(PluginCall call) {
+        try {
+            JSArray arr = call.getArray("items");
+            ContentResolver cr = getContext().getContentResolver();
+            JSArray exist = new JSArray();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject it = arr.getJSONObject(i);
+                    Uri u = ContentUris.withAppendedId(baseFor(it.optString("kind", "video")), it.getLong("id"));
+                    if (exists(cr, u)) exist.put(it.getLong("id"));
+                }
+            }
+            JSObject o = new JSObject();
+            o.put("exist", exist);
+            o.put("stage", lastDelete);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("Could not check the originals: " + e.getMessage());
+        }
     }
 
     /* ---------- 3) put files back into the Gallery ---------- */

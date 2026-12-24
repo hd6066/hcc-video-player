@@ -438,3 +438,15 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - New "Add files" button (shown when real Vault storage is active): a list of the phone's videos and audio files (search by name or folder, tick single files, up to 200 shown at a time) that goes through the same copy + Android delete dialog as "Add folders to Vault".
 - The old button is now called "Pick" (when real storage is active) and its message says plainly that the original file stays where it was.
 - Web-tested with a mocked native plugin: both buttons present, list excludes files already in the Vault, search, move one file (copy then delete request). Not tested on a phone.
+
+### Patch 88: CI no longer drops the native player because of a network problem
+- The P87 build failed with "Download problem on attempt 1, 2, 3" twice and no code error: the GitHub runner could not download dependencies. The old script then treated that like a code error and retried WITHOUT the native player (which would have produced an APK with no native player if that second try had downloaded fine).
+- Now: 4 download attempts with growing waits (20, 40, 60 s). If the build still fails only because of downloads, the job stops with a clear message and drops nothing; re-running the workflow is the fix. Optional parts (Vault plugin, audio delay) and the native player are dropped only for real compile errors.
+- No app code changed.
+
+### Patch 89: Vault no longer depends on Android's answer to know the original is gone
+- Found from the user's Storage check after P87: the Vault copied the file, asked Android to delete the original, then waited for an answer that never came (Waiting: 1, no "Android answered"), although no dialog appeared and the original file really was gone from the phone. So the deletion worked, but the app did not learn about it.
+- New native call `vaultCheck`: which of the originals still exist in the Gallery (by MediaStore id), plus the state of the last delete request ("request sent at HH:MM:SS", "Android answered OK/refused at ...", or "answered but no call was waiting"). Shown as "Last Android delete request" in the Storage check.
+- The delete step now races two things: Android's answer, and a check every 1.5 s (up to 90 s) whether the originals are gone. Whichever comes first decides: answer OK or originals gone = removed; answer refused = "Don't allow"; neither in 90 s = "Android did not answer" with the amber retry banner.
+- When the Vault opens, files still marked "original still in the Gallery" are checked once; those whose original is gone stop being counted (this clears a stale "Waiting: 1" like the user's).
+- Web-tested with a mocked plugin: Android never answers but the original disappears (detected in about 1.5 s, "Removed from the Gallery", flag cleared), and the on-open check (one cleared, one kept). Earlier Vault tests still pass. Not tested on a phone. I could not find out from the code why Android showed no dialog; the new "Last Android delete request" line will show what Android reports.
