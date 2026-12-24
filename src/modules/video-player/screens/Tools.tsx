@@ -122,9 +122,12 @@ export function Private() {
   const [tab, setTab] = useState<VTab>('video');
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [add, setAdd] = useState(false);
+  const [addF, setAddF] = useState(false);
+  const [fq, setFq] = useState('');
+  const [pickK, setPickK] = useState<Set<string>>(new Set());
   const [pickF, setPickF] = useState<Set<string>>(new Set());
   const [pickA, setPickA] = useState<Set<string>>(new Set());
-  const open = useLiveQuery(async () => (add ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => !i.vault) } : null), [add], null);
+  const open = useLiveQuery(async () => (add || addF ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => !i.vault) } : null), [add, addF], null);
   if (!cfg.admin.features.privateFolder) return <Screen title="Vault"><Empty text="The Vault is disabled by the administrator." /></Screen>;
   if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad vault onDone={(sc) => unlockPrivate(sc ?? 1)} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p></Screen>;
 
@@ -162,7 +165,8 @@ export function Private() {
         {realOk && cfg.security.vaultHide && soft.media.length + soft.photos.length > 0 && <button className="mb-3 w-full rounded-2xl bg-amber-500/15 p-3 text-left text-xs text-amber-200" disabled={busy} onClick={async () => { setBusy(true); try { toast(await upgradeSoftHidden(section as 1 | 2), 9000); } catch (e) { toast((e as Error).message || 'Moving failed', 9000); } setBusy(false); }}><b>{soft.media.length + soft.photos.length} file(s) are hidden only inside the app; their originals are still in the Gallery.</b> Tap to move them into real Vault storage and remove the originals.</button>}
         <div className="mb-3 flex gap-2">
           <button className="btn btn-primary flex-1" onClick={() => setAdd(true)}><Plus size={16} />Add folders to Vault</button>
-          <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: section as 1 | 2 }); setBusy(false); toast(`${r.added} added privately (copied into app storage)`); }}>Files</button>
+          {realOk && <button className="btn btn-ghost" disabled={busy} onClick={() => { setPickK(new Set()); setFq(''); setAddF(true); }}>Add files</button>}
+          <button className="btn btn-ghost" disabled={busy} onClick={async () => { const f = await pickFiles(); if (!f.length) return; setBusy(true); const r = await importPicked(f, undefined, { private: section as 1 | 2 }); setBusy(false); toast(realOk ? `${r.added} copied into the Vault. The ORIGINAL file stays where it was: files chosen through the file picker cannot be deleted by this app. To move a file off the phone use "Add files" instead.` : `${r.added} added privately (copied into app storage)`, realOk ? 10000 : 4000); }}>{realOk ? 'Pick' : 'Files'}</button>
         </div>
         <div className="mb-3 flex gap-2">{([['video', <Film size={14} key="v" />, 'Videos', vids.length], ['audio', <Music size={14} key="a" />, 'Audio', auds.length], ['photo', <ImageIcon size={14} key="p" />, 'Photos', photos.length]] as const).map(([v, ic, l, n]) => <button key={v} className={`chip flex-1 justify-center ${tab === v ? 'chip-on' : ''}`} onClick={() => setTab(v)}>{ic}{l} ({n})</button>)}</div>
         {tab !== 'photo' && cur.length > 0 && <button className="btn btn-primary mb-3 w-full" onClick={() => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1`)}><Play size={16} />Open all Vault {tab === 'audio' ? 'audio' : 'videos'} ({cur.length}): search, sort, group</button>}
@@ -208,6 +212,25 @@ export function Private() {
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
         <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />{realOk && cfg.security.vaultHide ? 'Files added from your phone are copied into this app\'s private storage and, once you allow Android to delete the originals, they are gone from the Gallery and from every other app. After that they exist only here: they are not in any backup, and uninstalling the app or clearing its data erases them. ' : 'Files are hidden inside this app only: other gallery or file apps can still see the originals' + (realOk ? ' (turn on "Also remove from Gallery" when adding)' : '') + '. '}They vanish from Library, Folders, Home, Search, Photos and Collections and open only after the PIN. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
       </>
+      <Sheet open={addF} onClose={() => setAddF(false)} title="Add files to Vault" tall>
+        {!open ? <p className="text-sm text-muted">Loading…</p> : (() => {
+          const needle = fq.trim().toLowerCase();
+          const all = open.media.filter((m) => m.source === 'mediastore' && (!needle || m.name.toLowerCase().includes(needle) || m.folder.toLowerCase().includes(needle))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+          const shown = all.slice(0, 200);
+          return <>
+            <p className="mb-2 text-xs text-muted">Choose single videos or audio files from your phone. They are copied into the Vault and Android then asks once to delete the originals.</p>
+            <input className="mb-2 w-full rounded-xl bg-surface2 px-3 py-2 text-sm outline-none" placeholder="Search by name or folder" value={fq} onChange={(e) => setFq(e.target.value)} />
+            {all.length === 0 ? <Empty text="No phone files found. Scan the device first." /> : <Section title={`${all.length} file(s)${all.length > shown.length ? `, showing ${shown.length}: type to narrow` : ''}`}>
+              {shown.map((m) => <Row key={m.key} icon={m.kind === 'audio' ? <Music size={18} /> : <Film size={18} />} title={m.name} sub={`${lastSeg(m.folder)} · ${fmtSize(m.size || 0)}`} onClick={() => tog(pickK, setPickK, m.key)} right={<span className={`grid h-6 w-6 place-items-center rounded-md border ${pickK.has(m.key) ? 'border-primary bg-primary' : 'border-white/30'}`}>{pickK.has(m.key) && <Check size={14} />}</span>} />)}
+            </Section>}
+            <button className="btn btn-primary mt-3 w-full" disabled={!pickK.size || busy} onClick={async () => {
+              const ks = [...pickK]; setBusy(true); setAddF(false);
+              try { const m = await addMediaToVault(ks, section as 1 | 2); if (m) toast(m, 9000); } catch (e) { toast((e as Error).message || 'Moving into the Vault failed', 9000); }
+              setBusy(false); setPickK(new Set());
+            }}><Lock size={16} />{busy ? 'Moving…' : pickK.size ? `Move ${pickK.size} file${pickK.size > 1 ? 's' : ''} to Vault` : 'Select files'}</button>
+          </>;
+        })()}
+      </Sheet>
       <Sheet open={chk} onClose={() => setChk(false)} title="Vault storage check" tall>
         <pre className="whitespace-pre-wrap break-words rounded-2xl bg-surface2 p-3 text-xs text-white/90">{chkText}</pre>
         <div className="mt-3 flex gap-2">
