@@ -45,6 +45,7 @@ public final class HccVaultCrypto {
     private static final Object LOCK = new Object();
     private static final Map<Integer, byte[]> KEYS = new HashMap<Integer, byte[]>();
     private static final int[] WRITE_KID = new int[3];
+    private static final Map<Integer, Integer> KID_SECTION = new HashMap<Integer, Integer>();
     private static int players = 0;
     private static boolean lockPending = false;
 
@@ -232,6 +233,7 @@ public final class HccVaultCrypto {
             JSONObject e = ring.getJSONObject(i);
             try {
                 KEYS.put(e.getInt("kid"), gcmOpen(k1, unb64(e.getString("iv")), unb64(e.getString("wrap"))));
+                KID_SECTION.put(e.getInt("kid"), 1);
             } catch (BadPaddingException bad) {
                 // a damaged ring entry: the files of that key stay locked, everything else opens
             }
@@ -282,6 +284,7 @@ public final class HccVaultCrypto {
                 slots.put(String.valueOf(section), n);
                 writeKeys(j);
                 KEYS.put(kid, k);
+                KID_SECTION.put(kid, section);
                 WRITE_KID[section] = kid;
                 return "created";
             }
@@ -296,6 +299,7 @@ public final class HccVaultCrypto {
             }
             int kid = s.getInt("kid");
             KEYS.put(kid, k);
+            KID_SECTION.put(kid, section);
             WRITE_KID[section] = kid;
             if (section == 1) loadRing(j, k);
             return "ok";
@@ -328,6 +332,7 @@ public final class HccVaultCrypto {
     private static void wipeAll() {
         for (byte[] k : KEYS.values()) wipe(k);
         KEYS.clear();
+        KID_SECTION.clear();
         WRITE_KID[1] = 0;
         WRITE_KID[2] = 0;
         lockPending = false;
@@ -356,6 +361,14 @@ public final class HccVaultCrypto {
     public static int writeKid(int section) {
         synchronized (LOCK) {
             return section >= 1 && section <= 2 ? WRITE_KID[section] : 0;
+        }
+    }
+
+    /** Which Vault section a key belongs to (1 or 2), 0 when that key is not open. */
+    public static int sectionOf(int kid) {
+        synchronized (LOCK) {
+            Integer v = KID_SECTION.get(kid);
+            return v == null || !KEYS.containsKey(kid) ? 0 : v.intValue();
         }
     }
 
@@ -437,6 +450,7 @@ public final class HccVaultCrypto {
             slots.remove("2");
             writeKeys(j);
             KEYS.put(s2.getInt("kid"), k2);
+            KID_SECTION.put(s2.getInt("kid"), 1);
             WRITE_KID[2] = 0;
             return "ok";
         }

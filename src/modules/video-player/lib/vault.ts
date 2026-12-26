@@ -29,6 +29,7 @@ interface SafePlugin {
   safeCopyOut(o: { items: { key: string; kind: string; file: string; name: string; mime: string; rel: string; origId: number }[] }): Promise<{ items: { key: string; newId: number; folder: string }[]; failed: string[] }>;
   safeRemove(o: { files: string[] }): Promise<{ removed: number }>;
   safeMeta(o: { file: string; meta: string }): Promise<{ ok: boolean }>;
+  safeScan(o: { known: string[] }): Promise<{ items: { file: string; kind: number; ext: string; size: number; section: number; meta: string }[]; closed: number; total: number }>;
   addListener(name: 'vaultProgress', cb: (e: { done: number; total: number; name: string }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 export const S = registerPlugin<SafePlugin>('HccVaultSafe');

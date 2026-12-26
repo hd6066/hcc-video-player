@@ -28,6 +28,7 @@ import { toast } from './lib/toast';
 import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
 import { useSecurity, lockPrivate, answerVaultRequest } from './lib/security';
 import { useVaultJob } from './lib/vault';
+import { initSidecarSync } from './lib/vaultMove';
 
 function Splash() {
   return (
@@ -107,6 +108,7 @@ export function VideoPlayerApp() {
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
 
   useEffect(() => initBackButton(), []);
+  useEffect(() => { initSidecarSync(); }, []);
   useEffect(() => initOpenWith(), []);
   // One-time: older installs kept the "HCC web player" engine, which cannot play MKV/TS in the phone's WebView. Switch to the native player once; the user can change it back in Settings > Decoder.
   useEffect(() => {

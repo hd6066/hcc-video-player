@@ -7,7 +7,7 @@ import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
-import { addImagesToVault, addMediaToVault, encryptPlainVault, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
+import { addImagesToVault, addMediaToVault, encryptPlainVault, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
 import { S, V, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
@@ -15,7 +15,7 @@ import { q } from '../lib/router';
 import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
 import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
-import { hasPin, lockPrivate, removePin2, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
+import { hasPin, hasPin2, lockPrivate, removePin2, setPin, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { patchSettings, useSettings } from '../settings';
@@ -119,6 +119,16 @@ export function Private() {
   const [realOk, setRealOk] = useState(false);
   useEffect(() => { void vaultNativeAvailable().then(setRealOk); }, []);
   useEffect(() => { if (section) void vaultNativeAvailable().then((ok) => { if (ok) void reconcileOriginals(section); }); }, [section]);
+  // reinstall / cleared data: encrypted files that are in .HCC_Vault but missing from the list come back as soon as their section is open
+  useEffect(() => {
+    if (!section) return;
+    void (async () => {
+      try {
+        const r = await restoreFromSafe();
+        if (r.restored) toast(`${r.restored} file(s) restored from your encrypted Vault folder.${r.noDetails ? ` ${r.noDetails} had no saved details and show as "Restored ...".` : ''}`, 8000);
+      } catch (e) { toast(`Could not look through the encrypted folder: ${(e as Error).message}`, 6000); }
+    })();
+  }, [section]);
   const pending = useLiveQuery(() => pendingOriginals(section), [section, items.length, photos.length], 0);
   const soft = useLiveQuery(() => softHidden(section), [section, items.length, photos.length], { media: [] as string[], photos: [] as string[] });
   const [chk, setChk] = useState(false);
@@ -134,7 +144,7 @@ export function Private() {
   const [pickA, setPickA] = useState<Set<string>>(new Set());
   const open = useLiveQuery(async () => (add || addF ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => !i.vault) } : null), [add, addF], null);
   if (!cfg.admin.features.privateFolder) return <Screen title="Vault"><Empty text="The Vault is disabled by the administrator." /></Screen>;
-  if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad vault onDone={(sc) => unlockPrivate(sc ?? 1)} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p></Screen>;
+  if (!sec.privateUnlocked) return <Screen title="Vault" noBack><PinPad vault onDone={(sc) => unlockPrivate(sc ?? 1)} /><p className="mt-4 text-center text-xs text-muted">{hasPin() ? '' : 'Set a PIN to open the Vault. The same PIN also protects app lock and settings.'}</p><RestoreBox /></Screen>;
 
   const vids = items.filter((m) => m.kind === 'video'), auds = items.filter((m) => m.kind === 'audio');
   const group = <T extends { folder: string }>(l: T[]) => { const g = new Map<string, T[]>(); for (const m of l) g.set(m.folder, [...(g.get(m.folder) ?? []), m]); return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })); };
@@ -412,5 +422,72 @@ export function Learning() {
       </Section>
       <p className="text-xs text-muted">Analytics are local to this device. Study Hub / Smart Quiz are not connected in this build (adapter: integration/hccBridge.ts).</p>
     </Screen>
+  );
+}
+
+
+/** On the locked Vault screen: bring back an encrypted Vault that is still in .HCC_Vault after a reinstall or cleared app data. */
+function RestoreBox() {
+  const safe = useSafe();
+  const rows = useLiveQuery(() => vaultRowCount(), [], 0);
+  const [open, setOpen] = useState(false);
+  const [pin, setPinText] = useState('');
+  const [pin2, setPin2Text] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void safeRefresh(); }, [open]);
+  if (!safe.plugin) return null;
+  const found = safe.granted && safe.files > 0 && rows === 0;
+  const digits = (v: string) => /^\d{4,8}$/.test(v);
+  const go = async () => {
+    setMsg('');
+    if (!digits(pin)) { setMsg('Enter your main Vault PIN (4 to 8 digits).'); return; }
+    if (pin2 && !digits(pin2)) { setMsg('The second PIN must be 4 to 8 digits, or leave it empty.'); return; }
+    setBusy(true);
+    try {
+      if (hasPin() && !(await verifyPin(pin)) && (await vaultRowCount()) > 0) { setMsg('This app already has a Vault with files under a different PIN. Use that PIN, or take those files out first.'); return; }
+      const r = await S.vaultUnlock({ pin });
+      if (!r.ok) { setMsg(r.reason === 'nokeys' ? 'No encrypted Vault was found on this phone.' : 'That PIN does not open the encrypted Vault on this phone.'); return; }
+      if (r.section !== 1) { await S.vaultLock(); setMsg('That is a second password. Enter your main Vault PIN here; the second one goes in the second box.'); return; }
+      let second = false;
+      if (pin2) {
+        const r2 = await S.vaultUnlock({ pin: pin2, section: 2, create: false });
+        if (!r2.ok) { await S.vaultLock(); setMsg(r2.reason === 'nokeys' ? 'There is no second section in this Vault. Leave the second box empty.' : 'The second PIN does not open the second section. Leave it empty to restore only the main one.'); return; }
+        second = true;
+      }
+      if (!(hasPin() && (await verifyPin(pin)))) await setPin(pin);
+      if (second && !(hasPin2() && (await verifyPin2(pin2)))) await setPin2(pin2);
+      await safeRefresh();
+      const res = await restoreFromSafe();
+      toast(res.restored ? `Vault restored: ${res.restored} file(s) are back.${res.closed ? ` ${res.closed} more belong to a second section that stays locked until you add its password.` : ''}` : 'PIN accepted. No files were missing from the list.', 8000);
+      setOpen(false);
+      unlockPrivate(1);
+    } catch (e) { setMsg((e as Error).message || 'Restore failed'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-6">
+      {found
+        ? <button className="btn btn-primary w-full" onClick={() => setOpen(true)}><Shield size={16} />Restore your earlier Vault ({safe.files} encrypted file(s) found)</button>
+        : <button className="mx-auto block text-xs text-muted underline" onClick={() => setOpen(true)}>Reinstalled the app? Restore your earlier Vault</button>}
+      <Sheet open={open} onClose={() => setOpen(false)} title="Restore earlier Vault" tall>
+        <div className="space-y-3 text-sm">
+          <p className="text-xs text-muted">Your encrypted Vault files stay on the phone in the hidden folder .HCC_Vault even after the app is uninstalled. Allow file access, type the PIN you used, and they come back. Only the files and their names, folders and favourites return; playback positions, history and notes do not.</p>
+          {!safe.granted ? (<>
+            <p>Step 1: allow Android's "All files access" for this app, then come back here.</p>
+            <button className="btn btn-primary w-full" onClick={async () => { try { await S.vaultRequestAccess(); } catch (e) { setMsg((e as Error).message || 'Could not open the permission page'); } }}>Allow All files access</button>
+          </>) : !safe.hasKeys ? (
+            <p>No encrypted Vault was found in {safe.root || '.HCC_Vault'} on this phone.</p>
+          ) : (<>
+            <p>Found {safe.files} encrypted file(s). Step 2: type the PIN.</p>
+            <input className="input" type="password" inputMode="numeric" maxLength={8} placeholder="Main Vault PIN" value={pin} onChange={(e) => setPinText(e.target.value.replace(/\D/g, ''))} />
+            <input className="input" type="password" inputMode="numeric" maxLength={8} placeholder="Second password (only if you had one)" value={pin2} onChange={(e) => setPin2Text(e.target.value.replace(/\D/g, ''))} />
+            <button className="btn btn-primary w-full" disabled={busy || !pin} onClick={go}>{busy ? 'Restoring...' : 'Restore'}</button>
+          </>)}
+          {msg && <p className="text-xs text-amber-400">{msg}</p>}
+          <p className="text-xs text-muted">If you forgot the PIN the files cannot be opened by anyone.</p>
+        </div>
+      </Sheet>
+    </div>
   );
 }

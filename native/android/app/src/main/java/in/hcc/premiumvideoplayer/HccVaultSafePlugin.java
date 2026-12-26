@@ -557,6 +557,64 @@ public class HccVaultSafePlugin extends Plugin {
         }
     }
 
+    /**
+     * Lists encrypted files that are not in the app's list yet (after a reinstall), with their decrypted details.
+     * Only files whose key is open are described; the others are only counted in "closed".
+     */
+    @PluginMethod
+    public void safeScan(PluginCall call) {
+        try {
+            if (!HccVaultCrypto.hasAccess()) {
+                reject(call, "All files access is not allowed for this app.");
+                return;
+            }
+            java.util.HashSet<String> known = new java.util.HashSet<String>();
+            JSArray kn = call.getArray("known");
+            if (kn != null) for (int i = 0; i < kn.length(); i++) known.add(kn.getString(i));
+            String[] names = HccVaultCrypto.root().list();
+            JSArray items = new JSArray();
+            int closed = 0;
+            int total = 0;
+            if (names != null) {
+                java.util.Arrays.sort(names);
+                for (int i = 0; i < names.length && items.length() < 2000; i++) {
+                    String n = names[i];
+                    if (!HccVaultCrypto.isEnc(n) || !HccVaultCrypto.validName(n)) continue;
+                    total++;
+                    if (known.contains(n)) continue;
+                    File f = HccVaultCrypto.fileFor(n);
+                    HccVaultCrypto.Info info;
+                    try {
+                        info = HccVaultCrypto.readInfo(f);
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    int sec = HccVaultCrypto.sectionOf(info.kid);
+                    if (sec == 0) {
+                        closed++;
+                        continue;
+                    }
+                    JSObject o = new JSObject();
+                    o.put("file", n);
+                    o.put("kind", info.kind);
+                    o.put("ext", info.ext);
+                    o.put("size", HccVaultCrypto.plainLength(f));
+                    o.put("section", sec);
+                    String meta = HccVaultCrypto.readMeta(f);
+                    o.put("meta", meta == null ? "" : meta);
+                    items.put(o);
+                }
+            }
+            JSObject out = new JSObject();
+            out.put("items", items);
+            out.put("closed", closed);
+            out.put("total", total);
+            call.resolve(out);
+        } catch (Exception e) {
+            reject(call, "Could not look through the encrypted folder: " + e.getMessage());
+        }
+    }
+
     /** Rewrites the encrypted details of one file (rename, favourite ...). Needs that file's key to be open. */
     @PluginMethod
     public void safeMeta(PluginCall call) {

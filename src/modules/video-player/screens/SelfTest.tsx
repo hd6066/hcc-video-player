@@ -82,7 +82,7 @@ const CHECKS = [
   'Native player: swipe left/right on the picture seeks', 'Native player: Frame, Loop, Mute, Info chips', 'Native player: Audio FX equalizer changes the sound', 'Native player: Study chip saves note / doubt / formula',
   'Native player: pop quiz appears at its time', 'Native player: speed and A-B are remembered per video', 'Native player: Sub delay shifts an .srt', 'Native player: audio continues with screen off (Background audio ON)',
   'Photos: Duplicates filter and Select extra copies', 'Photos: add to Collection', 'Skip intro / outro button appears',
-  'Native player: Audio delay + and - moves the sound against the picture', 'Vault: Android asks to delete originals and the files leave the Gallery', 'Vault: Out puts the file back in the Gallery', 'Safe storage: after "Turn on Safe storage" new Vault files are encrypted in .HCC_Vault and play (web player and native player)', 'Safe storage: uninstall, reinstall, create the SAME PIN, and the encrypted files are still in .HCC_Vault (restore screen comes in the next update)',
+  'Native player: Audio delay + and - moves the sound against the picture', 'Vault: Android asks to delete originals and the files leave the Gallery', 'Vault: Out puts the file back in the Gallery', 'Safe storage: after "Turn on Safe storage" new Vault files are encrypted in .HCC_Vault and play (web player and native player)', 'Safe storage: uninstall, reinstall, Vault > "Restore your earlier Vault" > allow All files access > type the OLD PIN, and the files are back in the Vault (opens and plays)', 'Safe storage: rename or favourite an encrypted file, uninstall and reinstall, restore, and the new name / favourite is kept',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
 const CK = 'hcc.checklist3';

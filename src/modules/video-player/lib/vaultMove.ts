@@ -2,7 +2,8 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
-import { S, V, isEncFile, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
+import { S, V, isEncFile, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
+import { mimeOf } from './util';
 import type { ImageItem, MediaItem } from '../types';
 
 const idOfKey = (k: string) => Number(k.split(':')[2]);
@@ -284,4 +285,88 @@ export async function encryptPlainVault(section: 1 | 2): Promise<string> {
   }
   vlog(`encrypted ${r.items.length}, ${r.failed.length} failed`);
   return `${r.items.length} file(s) are now encrypted and kept after uninstall.${r.failed.length ? ` ${r.failed.length} could not be converted and stay as they were.` : ''}`;
+}
+
+/* ---------------- restore after a reinstall + keeping the encrypted details up to date ---------------- */
+
+/** Rows that say "this is in the Vault" (any kind of storage). Used to tell a reinstall from a normal Vault. */
+export async function vaultRowCount(): Promise<number> {
+  const m = await db.media.where('private').above(0).count();
+  const i = (await db.images.toArray()).filter((x) => (x.vault ?? 0) > 0).length;
+  return m + i;
+}
+
+async function encRowNames(): Promise<string[]> {
+  const m = await db.media.where('source').equals('vault').toArray();
+  const i = await db.images.toArray();
+  return [...m.map((x) => x.vaultFile), ...i.map((x) => x.vaultFile)].filter((f): f is string => isEncFile(f));
+}
+
+/** Encrypted files in .HCC_Vault that the app's list does not know. Needs the keys of their sections to be open. */
+export async function unlistedEncrypted(): Promise<number> {
+  const a = await safeRefresh();
+  return a.plugin && a.granted ? Math.max(0, a.files - (await encRowNames()).length) : 0;
+}
+
+const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/**
+ * Rebuilds the list rows of encrypted Vault files that are in .HCC_Vault but not in the app (new install, cleared data) from their
+ * encrypted details. Only sections whose key is open are restored. Playback positions, history, notes and bookmarks are not part of it.
+ */
+export async function restoreFromSafe(): Promise<{ restored: number; closed: number; noDetails: number }> {
+  const a = await safeRefresh();
+  if (!a.plugin || !a.granted || !(a.unlocked1 || a.unlocked2)) return { restored: 0, closed: 0, noDetails: 0 };
+  const known = await encRowNames();
+  const r = await S.safeScan({ known });
+  const now = Date.now();
+  const media: MediaItem[] = [];
+  const imgs: ImageItem[] = [];
+  let noDetails = 0;
+  for (const it of r.items) {
+    let m: Record<string, unknown> = {};
+    if (it.meta) { try { const o = JSON.parse(it.meta); if (o && typeof o === 'object') m = o as Record<string, unknown>; } catch { m = {}; } }
+    if (!it.meta || !str(m.name)) noDetails++;
+    const stem = it.file.replace(/\.hcv$/, '');
+    const section = (it.section === 2 ? 2 : 1) as 1 | 2;
+    const ext = str(m.ext) || it.ext || '';
+    const name = str(m.name) || `Restored ${stem}${ext ? '.' + ext : ''}`;
+    const folder = str(m.folder) || 'Restored';
+    if (it.kind === 2) {
+      imgs.push({ key: `vault:image:${stem}`, name, ext, size: it.size, width: num(m.width), height: num(m.height), lastModified: num(m.lastModified) || now, addedAt: num(m.addedAt) || now, folder, mime: str(m.mime) || mimeOf(ext), url: vaultUrl(it.file), thumb: vaultThumbUrl(it.file), favorite: m.favorite === 1 ? 1 : 0, vault: section, vaultFile: it.file, vaultPath: '', vaultOrig: 0 });
+    } else {
+      const kind = it.kind === 1 ? 'audio' : 'video';
+      media.push({ key: `vault:${kind}:${stem}`, name, kind, size: it.size, duration: num(m.duration), width: num(m.width), height: num(m.height), lastModified: num(m.lastModified) || now, folder, ext, mime: str(m.mime) || mimeOf(ext), addedAt: num(m.addedAt) || now, favorite: m.favorite === 1 ? 1 : 0, hidden: m.hidden === 1 ? 1 : 0, private: section, source: 'vault', vaultFile: it.file, vaultPath: '', vaultOrig: 0, url: vaultUrl(it.file), stored: 0, unsupported: 0, playCount: 0, lastPlayed: 0 });
+    }
+  }
+  if (media.length) await db.media.bulkPut(media);
+  if (imgs.length) await db.images.bulkPut(imgs);
+  const restored = media.length + imgs.length;
+  if (restored) vlog(`restored ${restored} encrypted file(s) from .HCC_Vault (${noDetails} without details); ${r.closed} still locked`);
+  return { restored, closed: r.closed, noDetails };
+}
+
+/** A rename / favourite / folder change of an encrypted Vault file is written to its encrypted details too, so a reinstall brings it back as it was. */
+let syncOn = false;
+const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+export function initSidecarSync(): void {
+  if (syncOn) return;
+  syncOn = true;
+  const WATCH = ['name', 'favorite', 'folder', 'hidden', 'duration', 'width', 'height', 'mime', 'ext', 'size'];
+  const queue = (table: 'media' | 'images', key: string) => {
+    clearTimeout(syncTimers.get(key));
+    syncTimers.set(key, setTimeout(async () => {
+      syncTimers.delete(key);
+      try {
+        const row = table === 'media' ? await db.media.get(key) : await db.images.get(key);
+        if (!row || !isEncFile(row.vaultFile)) return;
+        const a = safeState();
+        if (!a.plugin || !a.granted) return;
+        await S.safeMeta({ file: row.vaultFile!, meta: metaOf(row) });
+      } catch { /* locked or gone: the details stay as they were */ }
+    }, 1500));
+  };
+  db.media.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('media', String(pk)); });
+  db.images.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('images', String(pk)); });
 }
