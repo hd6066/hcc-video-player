@@ -15,7 +15,9 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
@@ -255,6 +257,7 @@ public final class HccVaultCrypto {
                 if (!create) return "nokeys";
                 j = new JSONObject();
                 j.put("v", 1);
+                j.put("vid", newVaultId());
                 j.put("slots", new JSONObject());
             }
             JSONObject slots = j.optJSONObject("slots");
@@ -467,6 +470,132 @@ public final class HccVaultCrypto {
             b.delete();
             wipeAll();
             return had ? "ok" : "nokeys";
+        }
+    }
+
+    /* ---------------- backup support: which Vault a key file belongs to, which key ids it covers ---------------- */
+
+    private static String newVaultId() {
+        byte[] b = new byte[16];
+        RND.nextBytes(b);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < b.length; i++) sb.append(String.format("%02x", b[i] & 0xff));
+        return sb.toString();
+    }
+
+    /** The random id of this phone's Vault key set ("" when there is no key file or it has no id yet). */
+    public static String vaultId() {
+        synchronized (LOCK) {
+            try {
+                JSONObject j = readKeys();
+                return j == null ? "" : j.optString("vid", "");
+            } catch (Exception e) {
+                return "";
+            }
+        }
+    }
+
+    /** Gives an older key file (made before backups existed) an id. Returns the id, or "" when there is no key file. */
+    public static String ensureVaultId() {
+        synchronized (LOCK) {
+            try {
+                JSONObject j = readKeys();
+                if (j == null) return "";
+                String v = j.optString("vid", "");
+                if (v.isEmpty()) {
+                    v = newVaultId();
+                    j.put("vid", v);
+                    writeKeys(j);
+                }
+                return v;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+    }
+
+    /** Key ids that a key file (given as its bytes) can open: both sections and the key ring. Null when it cannot be read. */
+    public static Set<Integer> kidsIn(byte[] keysJson) {
+        try {
+            JSONObject j = new JSONObject(new String(keysJson, UTF8));
+            Set<Integer> out = new HashSet<Integer>();
+            JSONObject slots = j.optJSONObject("slots");
+            if (slots != null) {
+                for (int s = 1; s <= 2; s++) {
+                    JSONObject o = slots.optJSONObject(String.valueOf(s));
+                    if (o != null) out.add(Integer.valueOf(o.getInt("kid")));
+                }
+            }
+            JSONArray ring = j.optJSONArray("ring");
+            if (ring != null) for (int i = 0; i < ring.length(); i++) out.add(Integer.valueOf(ring.getJSONObject(i).getInt("kid")));
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The Vault id stored inside a key file given as bytes ("" if none or unreadable). */
+    public static String vaultIdIn(byte[] keysJson) {
+        try {
+            return new JSONObject(new String(keysJson, UTF8)).optString("vid", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** This phone's own key ids (read from its key file). Empty when there is no key file. */
+    public static Set<Integer> localKids() {
+        synchronized (LOCK) {
+            try {
+                File f = new File(root(), "keys.json");
+                if (!f.isFile()) f = new File(root(), "keys.bak");
+                if (!f.isFile()) return new HashSet<Integer>();
+                Set<Integer> k = kidsIn(readAllBytes(f, 1024 * 1024));
+                return k == null ? new HashSet<Integer>() : k;
+            } catch (Exception e) {
+                return new HashSet<Integer>();
+            }
+        }
+    }
+
+    /** Key id from the first bytes of an encrypted file, or -1 when they are not a Vault file header. */
+    public static int kidOfHeader(byte[] h, int n) {
+        if (h == null || n < HEADER) return -1;
+        if (h[0] != 'H' || h[1] != 'C' || h[2] != 'V' || h[3] != '1') return -1;
+        return h[5] & 0xff;
+    }
+
+    /**
+     * Replaces this phone's key file with the given one (from a backup). Only for a phone with no encrypted files.
+     * The old keys are wiped from memory first. Writes keys.bak as well when given.
+     */
+    public static void installKeys(byte[] json, byte[] bak) throws IOException {
+        synchronized (LOCK) {
+            wipeAll();
+            File r = ensureRoot();
+            File tj = new File(r, "keys.json.part");
+            File tb = new File(r, "keys.bak.part");
+            writeBytes(tj, json);
+            if (bak != null) writeBytes(tb, bak);
+            File a = new File(r, "keys.json");
+            File b = new File(r, "keys.bak");
+            if (a.exists()) a.delete();
+            if (b.exists()) b.delete();
+            if (!tj.renameTo(a)) throw new IOException("Could not save the key file");
+            if (bak != null && !tb.renameTo(b)) {
+                tb.delete();
+            }
+        }
+    }
+
+    private static void writeBytes(File f, byte[] data) throws IOException {
+        FileOutputStream out = new FileOutputStream(f);
+        try {
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+        } finally {
+            out.close();
         }
     }
 

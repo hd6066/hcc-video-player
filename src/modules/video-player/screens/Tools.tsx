@@ -7,7 +7,7 @@ import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
-import { addImagesToVault, addMediaToVault, encryptPlainVault, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
+import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
 import { S, V, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
@@ -246,6 +246,28 @@ export function Private() {
               try { toast(await encryptPlainVault(section as 1 | 2), 8000); } catch (e) { toast((e as Error).message || 'Encrypting failed', 8000); }
               setBusy(false); void safeRefresh();
             }} />}
+            {!safe.backup && <Row title="Backup is not in this app build" sub="Export and Import of the encrypted Vault need a part that this build does not include." />}
+            {safe.backup && <Row title="Export backup to a folder" sub="Copies the encrypted files and their key file (nothing is decrypted) into a folder you pick, for example on an SD card, a USB drive or a cloud-synced folder. It opens only with your PIN. Older plain files, playback positions, history and notes are not included." onClick={async () => {
+              if (busy) return;
+              setBusy(true);
+              try { const m = await exportVaultBackup(); if (m) toast(m, 15000); } catch (e) { toast((e as Error).message || 'Export failed', 9000); }
+              setBusy(false); void safeRefresh();
+            }} />}
+            {safe.backup && <Row title="Import backup from a folder" sub="Pick the folder HCC_Vault_Backup_... (or the folder around it). Its files are copied back into the hidden Vault folder; files that are already here are not copied twice." onClick={async () => {
+              if (busy) return;
+              setBusy(true);
+              try {
+                const r = await importVaultBackup();
+                if (r.cancelled) { /* nothing picked */ }
+                else if (!r.ok) toast(r.message, 14000);
+                else if (r.keysInstalled) { toast(`${r.message} The Vault locks now. Tap "Restore your earlier Vault" and type the PIN you had when you made the backup.`, 15000); lockPrivate(); }
+                else {
+                  const res = await restoreFromSafe();
+                  toast(`${r.message}${res.restored ? ` ${res.restored} file(s) are in your Vault now.` : ''}${res.closed ? ` ${res.closed} belong to a section whose key is closed (open it with its PIN).` : ''}`, 12000);
+                }
+              } catch (e) { toast((e as Error).message || 'Import failed', 9000); }
+              setBusy(false); void safeRefresh();
+            }} />}
           </>)}
         </Section>}
         <Section title="Vault storage">
@@ -258,7 +280,7 @@ export function Private() {
               `Hidden only inside the app (originals still in the Gallery): ${soft.media.length} file(s), ${soft.photos.length} photo(s)`,
               `Waiting for Android's delete dialog: ${pending}`,
               `Last Android delete request: ${stage}`,
-              ...(await (async () => { const a = await safeRefresh(); return a.plugin ? [`Safe storage: ${a.granted ? 'ON' : 'OFF (All files access not allowed)'}; ${a.files} encrypted file(s); key files ${a.hasKeys ? 'present' : 'none'}; key open: section 1 ${a.unlocked1 ? 'yes' : 'no'}, section 2 ${a.unlocked2 ? 'yes' : 'no'}; player part ${a.player ? 'yes' : 'no'}; web part ${a.serve ? 'yes' : 'no'}`, `Older plain files not yet encrypted: ${plain}`] : ['Safe storage: not in this build']; })()),
+              ...(await (async () => { const a = await safeRefresh(); return a.plugin ? [`Safe storage: ${a.granted ? 'ON' : 'OFF (All files access not allowed)'}; ${a.files} encrypted file(s); key files ${a.hasKeys ? 'present' : 'none'}; key open: section 1 ${a.unlocked1 ? 'yes' : 'no'}, section 2 ${a.unlocked2 ? 'yes' : 'no'}; player part ${a.player ? 'yes' : 'no'}; web part ${a.serve ? 'yes' : 'no'}; backup part ${a.backup ? 'yes' : 'no'}`, `Older plain files not yet encrypted: ${plain}`] : ['Safe storage: not in this build']; })()),
               '', 'Last moves:', ...(vlogRead().length ? vlogRead() : ['(none yet)']),
             ];
             setChkText(lines.join('\n')); setChk(true);
@@ -439,6 +461,17 @@ function RestoreBox() {
   if (!safe.plugin) return null;
   const found = safe.granted && safe.files > 0 && rows === 0;
   const digits = (v: string) => /^\d{4,8}$/.test(v);
+  const importBackup = async () => {
+    setMsg('');
+    setBusy(true);
+    try {
+      const r = await importVaultBackup();
+      if (r.cancelled) return;
+      setMsg(r.ok ? `${r.message}${r.keysInstalled || r.copied ? ' Now type the PIN you had when you made the backup.' : ''}` : r.message);
+      await safeRefresh();
+    } catch (e) { setMsg((e as Error).message || 'Import failed'); }
+    finally { setBusy(false); }
+  };
   const go = async () => {
     setMsg('');
     if (!digits(pin)) { setMsg('Enter your main Vault PIN (4 to 8 digits).'); return; }
@@ -477,12 +510,19 @@ function RestoreBox() {
             <p>Step 1: allow Android's "All files access" for this app, then come back here.</p>
             <button className="btn btn-primary w-full" onClick={async () => { try { await S.vaultRequestAccess(); } catch (e) { setMsg((e as Error).message || 'Could not open the permission page'); } }}>Allow All files access</button>
           </>) : !safe.hasKeys ? (
-            <p>No encrypted Vault was found in {safe.root || '.HCC_Vault'} on this phone.</p>
+            <>
+              <p>No encrypted Vault was found in {safe.root || '.HCC_Vault'} on this phone.</p>
+              <p className="text-xs text-muted">New phone, or you have a folder made with "Export backup to a folder"? Pick that folder: its files and key file are copied here, then you type your old PIN.</p>
+              {safe.backup
+                ? <button className="btn btn-primary w-full" disabled={busy} onClick={importBackup}>{busy ? 'Working...' : 'Import a backup folder'}</button>
+                : <p className="text-xs text-amber-400">Importing a backup folder is not part of this app build.</p>}
+            </>
           ) : (<>
             <p>Found {safe.files} encrypted file(s). Step 2: type the PIN.</p>
             <input className="input" type="password" inputMode="numeric" maxLength={8} placeholder="Main Vault PIN" value={pin} onChange={(e) => setPinText(e.target.value.replace(/\D/g, ''))} />
             <input className="input" type="password" inputMode="numeric" maxLength={8} placeholder="Second password (only if you had one)" value={pin2} onChange={(e) => setPin2Text(e.target.value.replace(/\D/g, ''))} />
             <button className="btn btn-primary w-full" disabled={busy || !pin} onClick={go}>{busy ? 'Restoring...' : 'Restore'}</button>
+            {safe.backup && <button className="mx-auto block text-xs text-muted underline" disabled={busy} onClick={importBackup}>Have a backup folder with more files? Import it</button>}
           </>)}
           {msg && <p className="text-xs text-amber-400">{msg}</p>}
           <p className="text-xs text-muted">If you forgot the PIN the files cannot be opened by anyone.</p>

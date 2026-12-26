@@ -30,6 +30,12 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // not part of this build
         }
+        try {
+            // optional backup (export / import) of the encrypted Vault
+            registerPlugin(Class.forName("in.hcc.premiumvideoplayer.HccVaultBackupPlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (Throwable ignored) {
+            // not part of this build
+        }
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new MediaWebViewClient(getBridge()));
         captureViewIntent(getIntent());

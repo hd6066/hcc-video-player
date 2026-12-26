@@ -34,6 +34,14 @@ interface SafePlugin {
 }
 export const S = registerPlugin<SafePlugin>('HccVaultSafe');
 
+/** Backup of the encrypted Vault (own optional plugin, so a problem there cannot take encrypted storage with it). */
+interface BackupPlugin {
+  safeExport(): Promise<{ cancelled?: boolean; ok?: boolean; folder?: string; where?: string; files?: number; copied?: number; failed?: number; bytes?: number }>;
+  safeImport(): Promise<{ cancelled?: boolean; ok?: boolean; reason?: string; needMb?: number; picked?: string; copied?: number; already?: number; conflicts?: number; needKeys?: number; failed?: number; bytes?: number; keysInstalled?: boolean; sameVault?: boolean; complete?: boolean }>;
+  addListener(name: 'vaultProgress', cb: (e: { done: number; total: number; name: string }) => void): Promise<{ remove: () => Promise<void> }>;
+}
+export const B = registerPlugin<BackupPlugin>('HccVaultBackup');
+
 /** Encrypted Vault files end in ".hcv" (random name); older plain ones keep the "kind-id-name" form. */
 export const isEncFile = (f?: string) => !!f && f.endsWith('.hcv');
 
@@ -77,7 +85,7 @@ export const vaultFreeBytes = () => V.vaultFree().then((r) => r.free).catch(() =
 
 /* ---- Safe storage state ---- */
 const KEYSK = 'hcc.vault.keys';
-const NOSAFE: SafeAccess & { plugin: boolean } = { plugin: false, granted: false, sdk: 0, root: '', hasKeys: false, files: 0, free: 0, player: false, serve: false, unlocked1: false, unlocked2: false };
+const NOSAFE: SafeAccess & { plugin: boolean; backup: boolean } = { plugin: false, backup: false, granted: false, sdk: 0, root: '', hasKeys: false, files: 0, free: 0, player: false, serve: false, unlocked1: false, unlocked2: false };
 let safe = NOSAFE;
 const safeSubs = new Set<() => void>();
 const setSafe = (v: typeof NOSAFE) => { safe = v; safeSubs.forEach((f) => f()); };
@@ -93,7 +101,7 @@ export async function safeRefresh(): Promise<typeof NOSAFE> {
   try {
     const a = await S.vaultAccess();
     if (a.hasKeys) { try { localStorage.setItem(KEYSK, '1'); } catch { /* ignore */ } }
-    setSafe({ ...a, plugin: true });
+    setSafe({ ...a, plugin: true, backup: Capacitor.isPluginAvailable('HccVaultBackup') });
   } catch { setSafe(NOSAFE); }
   return safe;
 }
@@ -149,7 +157,7 @@ export const useVaultJob = () => useSyncExternalStore((cb) => { subs.add(cb); re
 export async function withProgress<T>(label: string, total: number, fn: () => Promise<T>): Promise<T> {
   setVaultJob({ label, done: 0, total, name: '' });
   const hs: { remove: () => Promise<void> }[] = [];
-  for (const P of [V, S] as { addListener: VaultPlugin['addListener'] }[]) {
+  for (const P of [V, S, B] as { addListener: VaultPlugin['addListener'] }[]) {
     try { hs.push(await P.addListener('vaultProgress', (e) => setVaultJob({ label, done: e.done, total: e.total, name: e.name }))); } catch { /* no events: banner stays at 0 */ }
   }
   try { return await fn(); } finally { setVaultJob(null); for (const h of hs) { try { await h.remove(); } catch { /* ignore */ } } }

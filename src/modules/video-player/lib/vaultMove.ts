@@ -2,7 +2,7 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
-import { S, V, isEncFile, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
+import { B, S, V, isEncFile, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
 import { mimeOf } from './util';
 import type { ImageItem, MediaItem } from '../types';
 
@@ -369,4 +369,47 @@ export function initSidecarSync(): void {
   };
   db.media.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('media', String(pk)); });
   db.images.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('images', String(pk)); });
+}
+
+/* ---------------- Backup: Export to / Import from a folder the person picks ---------------- */
+
+const mbText = (b: number) => (b >= 1024 * MB ? `${(b / (1024 * MB)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / MB))} MB`);
+
+/** Copies the encrypted folder (files, details, key file; nothing is decrypted) into a folder chosen with Android's folder picker. Returns the message to show ('' when cancelled). */
+export async function exportVaultBackup(): Promise<string> {
+  const a = await safeRefresh();
+  if (!a.plugin || !a.granted) throw new Error('Turn on Safe storage first (All files access).');
+  if (!a.backup) throw new Error('Backup is not part of this app build.');
+  if (a.files === 0) throw new Error('There are no encrypted Vault files to back up yet.');
+  const r = await withProgress('Writing the backup', a.files, () => B.safeExport());
+  if (r.cancelled) return '';
+  if (r.ok) return `Backup saved in "${r.where}/${r.folder}": ${r.copied} encrypted file(s), ${mbText(r.bytes || 0)}. It opens only with your PIN (the one you have now). Keep a second copy somewhere else too, for example on a computer. Older plain Vault files, playback positions, history and notes are not in it.`;
+  return `The backup is NOT complete: ${r.failed} file(s) could not be copied to "${r.where}/${r.folder}". Check the free space there, delete that folder and try another place.`;
+}
+
+export interface ImportOutcome { message: string; cancelled: boolean; keysInstalled: boolean; copied: number; ok: boolean }
+
+/** Copies a backup folder back into .HCC_Vault. The files are encrypted already; they open with the PIN the backup was made with. */
+export async function importVaultBackup(): Promise<ImportOutcome> {
+  const a = await safeRefresh();
+  if (!a.plugin || !a.granted) throw new Error('Allow All files access first (Safe storage).');
+  if (!a.backup) throw new Error('Backup is not part of this app build.');
+  const r = await withProgress('Reading the backup', 1, () => B.safeImport());
+  const no = (message: string): ImportOutcome => ({ message, cancelled: false, keysInstalled: false, copied: 0, ok: false });
+  if (r.cancelled) return { message: '', cancelled: true, keysInstalled: false, copied: 0, ok: false };
+  if (!r.ok) {
+    if (r.reason === 'nobackup') return no('No Vault backup was found in that folder. Pick the folder called HCC_Vault_Backup_... or the folder that contains it.');
+    if (r.reason === 'nokeys') return no('That backup has no readable key file (keys.json), so its files could never be opened. Nothing was copied.');
+    if (r.reason === 'othervault') return no('This phone already has a different encrypted Vault with files in it, and a backup of another Vault cannot be mixed in. Take your current encrypted files out first ("Out"), then import again. Nothing was changed.');
+    if (r.reason === 'space') return no(`Not enough free space: about ${r.needMb} MB are needed plus 100 MB spare. Nothing was copied.`);
+    return no(`The backup could not be imported (${r.reason || 'unknown'}).`);
+  }
+  await safeRefresh();
+  const bits = [`${r.copied} file(s) copied from ${r.picked || 'that folder'}`];
+  if (r.already) bits.push(`${r.already} were already here`);
+  if (r.needKeys) bits.push(`${r.needKeys} need a key this phone does not have (the backup is newer than this Vault; export again from the newer one)`);
+  if (r.conflicts) bits.push(`${r.conflicts} have the same name but a different size and were left alone`);
+  if (r.failed) bits.push(`${r.failed} could not be copied`);
+  if (r.complete === false) bits.push('the backup folder was not marked complete, so some files may be missing');
+  return { message: bits.join('; ') + '.', cancelled: false, keysInstalled: !!r.keysInstalled, copied: r.copied || 0, ok: true };
 }

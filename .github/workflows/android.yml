@@ -103,9 +103,13 @@ jobs:
             fi
             # encrypted Safe storage: the player part (Media3 data source) is dropped alone when only it has errors; any other problem drops all of it
             if grep -qE "HccVault(Crypto|Serve|SafePlugin)\.java" ../build1.log && [ -f $J/HccVaultCrypto.java ]; then
-              rm -f $J/HccVaultCrypto.java $J/HccVaultServe.java $J/HccVaultSafePlugin.java $J/HccVaultDataSource.java $J/HccVaultDataFactory.java; DROP="$DROP safe-storage"
+              rm -f $J/HccVaultCrypto.java $J/HccVaultServe.java $J/HccVaultSafePlugin.java $J/HccVaultBackupPlugin.java $J/HccVaultDataSource.java $J/HccVaultDataFactory.java; DROP="$DROP safe-storage"
             elif grep -qE "HccVaultData(Source|Factory)\.java" ../build1.log && [ -f $J/HccVaultDataSource.java ]; then
               rm -f $J/HccVaultDataSource.java $J/HccVaultDataFactory.java; DROP="$DROP safe-storage-player"
+            fi
+            # backup (export / import) is its own optional file: errors only there drop only it
+            if grep -qE "HccVaultBackupPlugin\.java" ../build1.log && [ -f $J/HccVaultBackupPlugin.java ]; then
+              rm -f $J/HccVaultBackupPlugin.java; DROP="$DROP vault-backup"
             fi
             if grep -q "HccDelay" ../build1.log && [ -f $J/HccDelaySink.java ]; then
               rm -f $J/HccDelaySink.java $J/HccDelayRenderersFactory.java; DROP="$DROP audio-delay"
