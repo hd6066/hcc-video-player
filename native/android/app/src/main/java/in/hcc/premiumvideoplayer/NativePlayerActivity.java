@@ -1551,6 +1551,10 @@ public class NativePlayerActivity extends Activity {
         if (player == null) return;
         final String uriS = player.getCurrentMediaItem() != null && player.getCurrentMediaItem().localConfiguration != null ? player.getCurrentMediaItem().localConfiguration.uri.toString() : null;
         if (uriS == null) return;
+        if (uriS.startsWith("hccvault:")) {
+            Toast.makeText(this, "Encrypted Vault videos are not cast to a TV: they are decrypted only inside this app.", Toast.LENGTH_LONG).show();
+            return;
+        }
         final String title = player.getMediaMetadata().title != null ? player.getMediaMetadata().title.toString() : "Video";
         final long pos = player.getCurrentPosition();
         Toast.makeText(this, "Searching for TVs on Wi-Fi...", Toast.LENGTH_SHORT).show();
@@ -1659,7 +1663,15 @@ public class NativePlayerActivity extends Activity {
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true);
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DefaultDataSource.Factory ds = new DefaultDataSource.Factory(this, http);
+        androidx.media3.datasource.DataSource.Factory ds = new DefaultDataSource.Factory(this, http);
+        try {
+            // optional: hccvault:// files of the encrypted Vault are decrypted on the fly; absent or broken -> normal sources only
+            ds = (androidx.media3.datasource.DataSource.Factory) Class.forName("in.hcc.premiumvideoplayer.HccVaultDataFactory")
+                .getConstructor(androidx.media3.datasource.DataSource.Factory.class).newInstance(ds);
+        } catch (Throwable t) {
+            // not part of this build
+        }
+        vaultLease(true);
         HccAudioDelay.reset();
         androidx.media3.exoplayer.RenderersFactory rf;
         try {
@@ -1897,8 +1909,22 @@ public class NativePlayerActivity extends Activity {
         return true;
     }
 
+    private boolean vaultLeased = false;
+
+    /** Keeps the encrypted Vault's keys in memory while this player is open (the Vault itself may lock meanwhile; it then wipes them on close). */
+    private void vaultLease(boolean on) {
+        if (on == vaultLeased) return;
+        try {
+            Class.forName("in.hcc.premiumvideoplayer.HccVaultCrypto").getMethod(on ? "retain" : "release").invoke(null);
+            vaultLeased = on;
+        } catch (Throwable t) {
+            // no encrypted Vault in this build
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        vaultLease(false);
         if (live == this) live = null;
         if (bgStarted) {
             try {

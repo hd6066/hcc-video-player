@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { checkPin, hashPin } from './crypto';
 import { nativeShell } from './mediastore';
 import { db } from '../db';
+import { safeLock, safeRefresh, safeState } from './vault';
 
 // Vault: 0 = locked, 1 = section opened with the main PIN, 2 = section opened with the second PIN.
 let vaultSection: 0 | 1 | 2 = 0;
@@ -73,12 +74,17 @@ export function clearPin() {
   vaultSection = 0; appLocked = false; emit();
 }
 export const unlockPrivate = (section: 1 | 2 = 1) => { vaultSection = section; emit(); };
-export const lockPrivate = () => { if (vaultSection) { vaultSection = 0; emit(); } };
+export const lockPrivate = () => {
+  const a = safeState();
+  if (vaultSection || a.unlocked1 || a.unlocked2) safeLock(); // the encrypted Vault keys are wiped from memory too
+  if (vaultSection) { vaultSection = 0; emit(); }
+};
 export const currentVaultSection = () => vaultSection;
 export const unlockApp = () => { appLocked = false; emit(); };
 export const lockAppNow = () => { if (hasPin()) { appLocked = true; emit(); } };
 
 export function initAppLock() {
+  void safeRefresh();
   appLocked = getSettings().security.appLock && hasPin();
   emit();
   document.addEventListener('visibilitychange', () => {

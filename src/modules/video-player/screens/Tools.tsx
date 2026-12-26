@@ -7,15 +7,15 @@ import { openMedia } from '../ui/MediaViews';
 import { PinPad } from '../ui/PinPad';
 import { addDownload, deleteDownload, pauseDownload, resumeDownload, usedBytes } from '../lib/downloads';
 import { addUrlItem, importPicked, pickFiles, removeMedia, resolveBlob } from '../lib/files';
-import { addImagesToVault, addMediaToVault, pendingOriginals, reconcileOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
-import { V, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
+import { addImagesToVault, addMediaToVault, encryptPlainVault, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden } from '../lib/vaultMove';
+import { S, V, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { encryptText } from '../lib/crypto';
 import { isYouTubeUrl } from '../lib/youtube';
 import { q } from '../lib/router';
 import { diagnoseNetwork, type DiagLine } from '../lib/net';
 import { sniffCodecs, codecPlayable } from '../lib/probe';
 import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
-import { hasPin, lockPrivate, removePin2, setPin2, unlockPrivate, useSecurity, verifyPin } from '../lib/security';
+import { hasPin, lockPrivate, removePin2, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { patchSettings, useSettings } from '../settings';
@@ -112,6 +112,10 @@ export function Private() {
   const photos = useLiveQuery(async () => (section ? (await db.images.toArray()).filter((i) => i.vault === section) : []), [section], [] as ImageItem[]);
   const hist = useLiveQuery(async () => { if (!section) return []; const ks = new Set((await db.media.where('private').equals(section).primaryKeys()) as string[]); return (await db.history.where('private').above(0).reverse().sortBy('at')).filter((h) => ks.has(h.key)).slice(0, 30); }, [section], []);
   const [p2, setP2] = useState(false);
+  const [old2, setOld2] = useState('');
+  const safe = useSafe();
+  const plain = useLiveQuery(async () => { const f = await plainVaultFiles(section); return f.media.length + f.photos.length; }, [section, items.length, photos.length], 0);
+  useEffect(() => { void safeRefresh(); }, [section]);
   const [realOk, setRealOk] = useState(false);
   useEffect(() => { void vaultNativeAvailable().then(setRealOk); }, []);
   useEffect(() => { if (section) void vaultNativeAvailable().then((ok) => { if (ok) void reconcileOriginals(section); }); }, [section]);
@@ -194,8 +198,45 @@ export function Private() {
               </div>))}</div>)}
         </>}
         {section === 1 && <Section title="Vault passwords">
-          <Row title={cfg.security.pin2Hash ? 'Change second password' : 'Add a second password'} sub={cfg.security.pin2Hash ? 'Opens a separate section. Files here never show there.' : 'A second PIN that opens a different, separate section. Whichever PIN you type decides which section opens.'} onClick={() => setP2(true)} />
-          {cfg.security.pin2Hash && <Row title="Remove second password" sub="Its files move into this section" onClick={async () => { if (confirm('Remove the second password? Everything in the second section moves into this section.')) { await removePin2(); toast('Second password removed'); } }} />}
+          <Row title={cfg.security.pin2Hash ? 'Change second password' : 'Add a second password'} sub={cfg.security.pin2Hash ? 'Opens a separate section. Files here never show there.' : 'A second PIN that opens a different, separate section. Whichever PIN you type decides which section opens.'} onClick={async () => {
+            if (cfg.security.pin2Hash) {
+              const p = prompt('Enter the current second PIN');
+              if (!p) return;
+              if (!(await verifyPin2(p))) { toast('Wrong second PIN'); return; }
+              setOld2(p);
+            } else setOld2('');
+            setP2(true);
+          }} />
+          {cfg.security.pin2Hash && <Row title="Remove second password" sub="Its files move into this section" onClick={async () => {
+            const p = prompt('Enter the second PIN to remove it');
+            if (!p) return;
+            if (!(await verifyPin2(p))) { toast('Wrong second PIN'); return; }
+            if (!confirm('Remove the second password? Everything in the second section moves into this section.')) return;
+            const r = await safeMerge2(p); // the encrypted files of that section stay readable: their key joins this section's
+            if (r === 'locked') { toast('Open the Vault again with your main PIN, then retry.', 6000); return; }
+            if (r === 'noaccess') { toast('Allow "All files access" first (Safe storage), so the encrypted files of that section can be moved into this one.', 7000); return; }
+            if (r === 'badpin' || r.startsWith('error:')) { toast(`Could not move the encrypted files of that section (${r}). Nothing was changed.`, 7000); return; }
+            await removePin2(); toast('Second password removed');
+          }} />}
+        </Section>}
+        {safe.plugin && <Section title="Safe storage (encrypted, kept after uninstall)">
+          {!safe.granted ? (
+            <Row title="Turn on Safe storage" sub={`Vault files get AES-256 encryption and are kept in the hidden folder .HCC_Vault, so they stay on the phone if the app is uninstalled and come back after reinstalling with your PIN. Needs Android's "All files access". Tap, allow it, come back, then open the Vault again with your PIN.${safeKeysKnown() ? ' (It was turned on before: allow it again to open your encrypted files.)' : ''}`} onClick={async () => { try { await S.vaultRequestAccess(); } catch (e) { toast((e as Error).message || 'Could not open the permission page', 7000); } }} />
+          ) : (<>
+            <Row title="Safe storage is ON" sub={`${safe.files} encrypted file(s) in ${safe.root}. ${(section === 1 ? safe.unlocked1 : safe.unlocked2) ? 'This section\'s key is open.' : 'This section\'s key is closed.'}${safe.serve ? '' : ' This app build cannot show encrypted files in lists (missing part).'}${safe.player ? '' : ' The native player cannot play encrypted files in this build; the normal player is used.'}`} />
+            {!(section === 1 ? safe.unlocked1 : safe.unlocked2) && <Row title="Open the encrypted key now" sub="Type your PIN once more so new files can be encrypted." onClick={async () => {
+              const p = prompt('Enter your Vault PIN');
+              if (!p) return;
+              if ((await vaultSectionFor(p)) !== section) { toast('That PIN does not belong to this section'); return; }
+              const r = await safeUnlock(p, section as 1 | 2);
+              toast(r === 'ok' || r === 'created' ? 'Safe storage is ready for this section' : r === 'badpin' ? 'This PIN does not open the encrypted Vault on this phone' : `Safe storage problem: ${r}`, 6000);
+            }} />}
+            {plain > 0 && (section === 1 ? safe.unlocked1 : safe.unlocked2) && <Row title={`Encrypt ${plain} older file(s)`} sub="These still sit in the app's plain storage (not encrypted, lost on uninstall). Tap to move them into the encrypted folder." onClick={async () => {
+              setBusy(true);
+              try { toast(await encryptPlainVault(section as 1 | 2), 8000); } catch (e) { toast((e as Error).message || 'Encrypting failed', 8000); }
+              setBusy(false); void safeRefresh();
+            }} />}
+          </>)}
         </Section>}
         <Section title="Vault storage">
           <Row title="Storage check" sub={realOk ? 'Real removal from the Gallery is ready. Tap to see details and the last moves.' : 'Real removal is NOT active. Tap to see why.'} onClick={async () => {
@@ -207,13 +248,14 @@ export function Private() {
               `Hidden only inside the app (originals still in the Gallery): ${soft.media.length} file(s), ${soft.photos.length} photo(s)`,
               `Waiting for Android's delete dialog: ${pending}`,
               `Last Android delete request: ${stage}`,
+              ...(await (async () => { const a = await safeRefresh(); return a.plugin ? [`Safe storage: ${a.granted ? 'ON' : 'OFF (All files access not allowed)'}; ${a.files} encrypted file(s); key files ${a.hasKeys ? 'present' : 'none'}; key open: section 1 ${a.unlocked1 ? 'yes' : 'no'}, section 2 ${a.unlocked2 ? 'yes' : 'no'}; player part ${a.player ? 'yes' : 'no'}; web part ${a.serve ? 'yes' : 'no'}`, `Older plain files not yet encrypted: ${plain}`] : ['Safe storage: not in this build']; })()),
               '', 'Last moves:', ...(vlogRead().length ? vlogRead() : ['(none yet)']),
             ];
             setChkText(lines.join('\n')); setChk(true);
           }} />
         </Section>
         <Section title="Vault playback history">{hist.length === 0 ? <Row title="No history" /> : hist.map((h) => <Row key={h.id} title={items.find((m) => m.key === h.key)?.name ?? h.key} sub={new Date(h.at).toLocaleString()} />)}</Section>
-        <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />{realOk && cfg.security.vaultHide ? 'Files added from your phone are copied into this app\'s private storage and, once you allow Android to delete the originals, they are gone from the Gallery and from every other app. After that they exist only here: they are not in any backup, and uninstalling the app or clearing its data erases them. ' : 'Files are hidden inside this app only: other gallery or file apps can still see the originals' + (realOk ? ' (turn on "Also remove from Gallery" when adding)' : '') + '. '}They vanish from Library, Folders, Home, Search, Photos and Collections and open only after the PIN. Nothing is encrypted on disk. Screenshot blocking is not claimed.</p>
+        <p className="mt-2 flex items-start gap-2 text-xs text-muted"><Shield size={14} className="mt-0.5 shrink-0" />{safe.plugin && safe.granted ? `Files added now are encrypted (AES-256) in the hidden folder .HCC_Vault and open only with your PIN. They stay if the app is uninstalled and come back after reinstalling with the same PIN. ${plain > 0 ? `${plain} older file(s) are still plain: use "Encrypt older files" above. ` : ''}If you forget the PIN, nobody can open them. A short PIN is weak against someone who copies the folder: use 6 to 8 digits. The names of encrypted files are not visible outside this app. ` : (realOk && cfg.security.vaultHide ? 'Files added from your phone are copied into this app\'s private storage and, once you allow Android to delete the originals, they are gone from the Gallery and from every other app. After that they exist only here: they are not in any backup, and uninstalling the app or clearing its data erases them. Turn on Safe storage above to encrypt them and keep them after uninstall. ' : 'Files are hidden inside this app only: other gallery or file apps can still see the originals' + (realOk ? ' (turn on "Also remove from Gallery" when adding)' : '') + '. ')}They vanish from Library, Folders, Home, Search, Photos and Collections and open only after the PIN. Screenshot blocking is not claimed.</p>
       </>
       <Sheet open={addF} onClose={() => setAddF(false)} title="Add files to Vault" tall>
         {!open ? <p className="text-sm text-muted">Loading…</p> : (() => {
@@ -242,7 +284,15 @@ export function Private() {
         </div>
       </Sheet>
       <Sheet open={p2} onClose={() => setP2(false)} title="Second password" tall>
-        <PinPad mode="create" title="New second PIN" onSet={async (pin) => { if (await verifyPin(pin)) return 'Must differ from your main PIN'; await setPin2(pin); }} onDone={() => { setP2(false); toast('Second password saved. On the Vault PIN screen it opens its own separate section.', 5000); }} />
+        <PinPad mode="create" title="New second PIN" onSet={async (pin) => {
+          if (await verifyPin(pin)) return 'Must differ from your main PIN';
+          if (old2) {
+            const r = await safeRewrap(2, old2, pin); // re-lock that section's encrypted key with the new PIN
+            if (r === 'noaccess') return 'Allow "All files access" first (Safe storage): that section\'s encrypted key must be re-locked.';
+            if (r === 'badpin' || r.startsWith('error:')) return `Could not re-lock that section's encrypted key, so the PIN was not changed (${r}).`;
+          }
+          await setPin2(pin);
+        }} onDone={() => { setP2(false); toast('Second password saved. On the Vault PIN screen it opens its own separate section.', 5000); }} />
       </Sheet>
       <Sheet open={add} onClose={() => setAdd(false)} title="Add to Vault" tall>
         {!open ? <p className="text-sm text-muted">Loading…</p> : <>

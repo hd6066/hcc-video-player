@@ -24,6 +24,12 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // not part of this build
         }
+        try {
+            // optional encrypted "Safe storage" plugin (separate from the plugin above)
+            registerPlugin(Class.forName("in.hcc.premiumvideoplayer.HccVaultSafePlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (Throwable ignored) {
+            // not part of this build
+        }
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new MediaWebViewClient(getBridge()));
         captureViewIntent(getIntent());

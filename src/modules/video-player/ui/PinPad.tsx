@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Delete, Lock } from 'lucide-react';
 import { setPin, verifyPin, verifyPin2, vaultSectionFor, hasPin, hasPin2, pinFailed, pinSucceeded, pinLockedForSec, biometricUnlock } from '../lib/security';
 import { getSettings } from '../settings';
+import { safeKeysKnown, safeUnlock } from '../lib/vault';
+import { toast } from '../lib/toast';
 
 /** mode "verify" checks the stored PIN; "create" asks twice and stores a PBKDF2 hash. */
 /** vault: the entered PIN may be the main PIN (section 1) or the second PIN (section 2); onDone gets the section.
@@ -14,7 +16,8 @@ export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' 
   const len = 4;
   const [wait, setWait] = useState(pinLockedForSec());
   useEffect(() => { if (!wait) return; const t = setInterval(() => setWait(pinLockedForSec()), 1000); return () => clearInterval(t); }, [wait]);
-  const bio = m === 'verify' && getSettings().security.biometric;
+  // the encrypted Vault key can only be opened with the typed PIN, so fingerprint / face is not offered for the Vault once it is in use
+  const bio = m === 'verify' && getSettings().security.biometric && !(vault && safeKeysKnown());
   const tryBio = async () => { if (await biometricUnlock()) onDone(1); };
   useEffect(() => { if (bio) void tryBio(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
@@ -27,13 +30,27 @@ export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' 
     if (m === 'verify') {
       if (pinLockedForSec() > 0) { setWait(pinLockedForSec()); return; }
       const sec = vault ? await vaultSectionFor(pin) : (await verifyPin(pin)) ? 1 : 0;
-      if (sec) { pinSucceeded(); onDone(sec); }
+      if (sec) {
+        if (vault) {
+          const k = await safeUnlock(pin, sec);
+          if (k === 'badpin') { setP(''); setMsg('This PIN does not open the encrypted Vault on this phone. Use the PIN you had when you made it.'); return; }
+          if (k.startsWith('error:')) toast(`Safe storage problem: ${k.slice(6)}. Older Vault files still open.`, 6000);
+        }
+        pinSucceeded(); onDone(sec);
+      }
       else { const r = pinFailed(); setP(''); setWait(pinLockedForSec()); setMsg(r.wait ? `Too many wrong tries. Wait ${r.wait}s.` : `Wrong PIN (${Math.max(0, 5 - r.tries)} tries before a delay)`); }
     } else if (!first) { setFirst(pin); setP(''); setMsg('Re-enter PIN to confirm'); }
     else if (first === pin) {
       if (onSet) { const err = await onSet(pin); if (err) { setFirst(''); setP(''); setMsg(err); return; } }
       else if (hasPin2() && await verifyPin2(pin)) { setFirst(''); setP(''); setMsg('Choose a different PIN'); return; }
-      else await setPin(pin);
+      else {
+        if (vault) {
+          // a first PIN on a phone that already has an encrypted Vault (reinstall): it must be the PIN that locked that Vault
+          const k = await safeUnlock(pin, 1);
+          if (k === 'badpin') { setFirst(''); setP(''); setMsg('An encrypted Vault from an earlier install is on this phone. Create the same PIN you used then.'); return; }
+        }
+        await setPin(pin);
+      }
       onDone();
     }
     else { setFirst(''); setP(''); setMsg('PINs did not match. Start again.'); }

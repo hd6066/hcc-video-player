@@ -100,6 +100,7 @@ public class MediaWebViewClient extends BridgeWebViewClient {
     private WebResourceResponse vaultThumb(String fn) {
         try {
             if (!fn.matches("[A-Za-z0-9._-]{1,200}") || fn.startsWith(".")) return null;
+            if (fn.endsWith(".hcv")) return encrypted("thumb", fn, null);
             java.io.File vf = new java.io.File(new java.io.File(bridge.getContext().getFilesDir(), "vault"), fn);
             if (!vf.isFile()) return null;
             android.graphics.Bitmap bmp = decodeSmall(bridge.getContext(), Uri.fromFile(vf), 480);
@@ -111,6 +112,19 @@ public class MediaWebViewClient extends BridgeWebViewClient {
             vh.put("Access-Control-Allow-Origin", "*");
             return new WebResourceResponse("image/jpeg", null, 200, "OK", vh, new java.io.ByteArrayInputStream(vb.toByteArray()));
         } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Encrypted Vault files (".hcv"): HccVaultServe is optional and found by name, so a build without it simply answers "not found". */
+    private WebResourceResponse encrypted(String what, String fn, String range) {
+        try {
+            Class<?> c = Class.forName("in.hcc.premiumvideoplayer.HccVaultServe");
+            if ("thumb".equals(what)) {
+                return (WebResourceResponse) c.getMethod("thumb", android.content.Context.class, String.class).invoke(null, bridge.getContext(), fn);
+            }
+            return (WebResourceResponse) c.getMethod("serve", android.content.Context.class, String.class, String.class).invoke(null, bridge.getContext(), fn, range);
+        } catch (Throwable t) {
             return null;
         }
     }
@@ -145,6 +159,7 @@ public class MediaWebViewClient extends BridgeWebViewClient {
                 // a file inside the app's private Vault folder: plain file name only, nothing else is reachable
                 String fn = Uri.decode(p[1]);
                 if (!fn.matches("[A-Za-z0-9._-]{1,200}") || fn.startsWith(".")) return null;
+                if (fn.endsWith(".hcv")) return encrypted("serve", fn, request.getRequestHeaders().get("Range"));
                 java.io.File vf = new java.io.File(new java.io.File(bridge.getContext().getFilesDir(), "vault"), fn);
                 if (!vf.isFile()) return null;
                 uri = Uri.fromFile(vf);

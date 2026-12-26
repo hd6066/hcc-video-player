@@ -42,6 +42,7 @@ jobs:
           sed -i 's#<application#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n    <application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application#' android/app/src/main/AndroidManifest.xml
           sed -i 's#</application>#    <provider android:name="in.hcc.premiumvideoplayer.HccUpdateProvider" android:authorities="${applicationId}.hccupdate" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/hcc_update_paths" /></provider>\n    </application>#' android/app/src/main/AndroidManifest.xml
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation "androidx.biometric:biometric:1.1.0"/' android/app/build.gradle
           grep -n "biometric" android/app/build.gradle
@@ -100,6 +101,12 @@ jobs:
             if grep -q "HccVaultPlugin" ../build1.log && [ -f $J/HccVaultPlugin.java ]; then
               rm -f $J/HccVaultPlugin.java; DROP="$DROP vault-storage"
             fi
+            # encrypted Safe storage: the player part (Media3 data source) is dropped alone when only it has errors; any other problem drops all of it
+            if grep -qE "HccVault(Crypto|Serve|SafePlugin)\.java" ../build1.log && [ -f $J/HccVaultCrypto.java ]; then
+              rm -f $J/HccVaultCrypto.java $J/HccVaultServe.java $J/HccVaultSafePlugin.java $J/HccVaultDataSource.java $J/HccVaultDataFactory.java; DROP="$DROP safe-storage"
+            elif grep -qE "HccVaultData(Source|Factory)\.java" ../build1.log && [ -f $J/HccVaultDataSource.java ]; then
+              rm -f $J/HccVaultDataSource.java $J/HccVaultDataFactory.java; DROP="$DROP safe-storage-player"
+            fi
             if grep -q "HccDelay" ../build1.log && [ -f $J/HccDelaySink.java ]; then
               rm -f $J/HccDelaySink.java $J/HccDelayRenderersFactory.java; DROP="$DROP audio-delay"
             fi
@@ -112,7 +119,7 @@ jobs:
             if [ "$DONE" = "0" ]; then
               echo "::warning::Retrying without the native player. Errors of the last attempt:"
               grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80
-              rm -f $J/NativePlayerActivity.java $J/HccRenderersFactory.java $J/HccVaultPlugin.java $J/HccDelaySink.java $J/HccDelayRenderersFactory.java
+              rm -f $J/NativePlayerActivity.java $J/HccRenderersFactory.java $J/HccVaultPlugin.java $J/HccDelaySink.java $J/HccDelayRenderersFactory.java $J/HccVaultDataSource.java $J/HccVaultDataFactory.java
               sed -i '/NativePlayerActivity/d' app/src/main/AndroidManifest.xml
               sed -i '/androidx.media3/d' app/build.gradle
               build || { grep -E "error:|e: |What went wrong|FAILED" -A6 ../build1.log | head -80; exit 1; }

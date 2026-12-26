@@ -2,7 +2,7 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
-import { V, rekey, removeVaultFiles, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
+import { S, V, isEncFile, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
 import type { ImageItem, MediaItem } from '../types';
 
 const idOfKey = (k: string) => Number(k.split(':')[2]);
@@ -14,6 +14,23 @@ const WARN = (n: number, removing: boolean) => removing
   ? `Move ${n} file(s) into the Vault?\n\nThey are copied into this app's private storage. Then Android asks you to delete the originals, so they disappear from the Gallery and from every other app.\n\nAfter that they exist ONLY inside this app. Uninstalling the app or clearing its data deletes them for good, and they are not part of any backup.`
   : `Move ${n} file(s) into the Vault?\n\nThey are copied into this app's private storage and hidden inside the app. The originals are NOT removed, so other apps can still see them (turn on "Remove from Gallery" to hide them everywhere).`;
 
+const WARN_SAFE = (n: number, removing: boolean) => `Move ${n} file(s) into the Vault?\n\nThey are ENCRYPTED (AES-256) into the hidden folder .HCC_Vault on your phone. ${removing ? 'Then Android asks you to delete the originals, so they disappear from the Gallery and from every other app.' : 'The originals are NOT removed (turn on "Remove from Gallery" to hide them everywhere).'}\n\nThey stay safe if the app is uninstalled and come back after reinstalling with your PIN. If you forget the PIN they cannot be opened by anyone.`;
+
+/** The part of a row that is worth restoring after a reinstall (no URLs: they are rebuilt). Stored encrypted next to the file. */
+function metaOf(r: MediaItem | ImageItem): string {
+  const o = { ...r } as unknown as Record<string, unknown>;
+  for (const k of ['url', 'thumb', 'vaultPath', 'vaultFile', 'vaultOrig', 'authEnc', 'stored']) delete o[k];
+  return JSON.stringify(o);
+}
+
+/** Why the files went to the older, unencrypted storage (empty when Safe storage was used or is not relevant). */
+function safeHint(): string {
+  const a = safeState();
+  if (!a.plugin) return '';
+  if (!a.granted) return ' They are NOT encrypted and will be lost if the app is uninstalled. Open "Safe storage" in the Vault to turn that on.';
+  return ' They are NOT encrypted yet because the Vault key was not open. Open the Vault again with your PIN.';
+}
+
 /** Sets the flag in the database only (web files, downloads, links): nothing is copied or deleted on the phone. */
 async function flagImages(keys: string[], section: 0 | 1 | 2) { await db.images.where('key').anyOf(keys).modify({ vault: section }); }
 
@@ -24,23 +41,31 @@ export async function addMediaToVault(keys: string[], section: 1 | 2): Promise<s
   const rest = rows.filter((m) => m.source !== 'mediastore').map((m) => m.key);
   const real = dev.length > 0 && await vaultNativeAvailable();
   const removing = real && getSettings().security.vaultHide;
-  vlog(`add ${rows.length} file(s): ${dev.length} from the phone, ${rest.length} other; real storage ${real ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
-  if (real && !confirm(WARN(dev.length, removing))) { vlog('cancelled at the confirm box'); return ''; }
+  const enc = real && await safeReadyFor(section);
+  vlog(`add ${rows.length} file(s): ${dev.length} from the phone, ${rest.length} other; real storage ${real ? 'ON' : 'OFF'}; encrypted ${enc ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
+  if (real && !confirm((enc ? WARN_SAFE : WARN)(dev.length, removing))) { vlog('cancelled at the confirm box'); return ''; }
   let n = 0;
   if (rest.length) n += await moveToPrivate(rest, true, section);
   if (!dev.length) return `${n} file(s) moved to the Vault. They are gone from every list outside.`;
   if (!real) { n += await moveToPrivate(dev.map((m) => m.key), true, section); return `${n} file(s) hidden inside the app only. The originals are still in the Gallery: ${vaultWhyNot() || 'real Vault storage is not available'}`; }
   const need = dev.reduce((t, m) => t + (m.size || 0), 0);
   if (need + 200 * MB > await vaultFreeBytes()) return `Not enough free space for ${Math.round(need / MB)} MB. Nothing was moved.`;
-  const r = await withProgress('Moving into the Vault', dev.length, () => V.vaultCopyIn({ items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size })) }));
-  vlog(`copied ${r.items.length} into app storage, ${r.failed.length} failed`);
+  const r = await withProgress('Moving into the Vault', dev.length, async () => {
+    if (enc) {
+      const x = await S.safeCopyIn({ section, items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size, meta: metaOf(m) })) });
+      return { items: x.items.map((c) => ({ key: c.key, file: c.file, path: '' })), failed: x.failed };
+    }
+    return V.vaultCopyIn({ items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size })) });
+  });
+  vlog(`copied ${r.items.length} into ${enc ? 'encrypted' : 'app'} storage, ${r.failed.length} failed`);
   for (const c of r.items) {
     await db.media.update(c.key, { source: 'vault', private: section, vaultFile: c.file, vaultPath: c.path, vaultOrig: 1, url: vaultUrl(c.file), stored: 0 });
     await db.positions.where('key').equals(c.key).modify({ private: section });
     await db.history.where('key').equals(c.key).modify({ private: section });
   }
   n += r.items.length;
-  let msg = `${n} file(s) moved to the Vault. They are gone from every list outside.`;
+  let msg = `${n} file(s) moved to the Vault${enc ? ' (encrypted)' : ''}. They are gone from every list outside.`;
+  if (!enc && r.items.length) msg += safeHint();
   if (r.failed.length) msg += ` ${r.failed.length} could not be copied and stayed where they were.`;
   if (removing && r.items.length) msg += await removeOriginals(r.items.map((c) => c.key), (k) => dev.find((m) => m.key === k)!.kind);
   else if (r.items.length) msg += ' The originals were kept (the "Also remove from Gallery" switch is off).';
@@ -124,7 +149,7 @@ export async function takeMediaOut(keys: string[]): Promise<string> {
   const soft = rows.filter((m) => !(m.source === 'vault' && m.vaultFile)).map((m) => m.key);
   if (soft.length) await moveOutOfPrivate(soft);
   if (!real.length) return `${soft.length} file(s) moved out of the Vault.`;
-  const r = await withProgress('Moving out of the Vault', real.length, () => V.vaultCopyOut({ items: real.map((m) => ({ key: m.key, kind: m.kind, file: m.vaultFile!, name: m.name, mime: m.mime, rel: m.folder, origId: m.vaultOrig === 1 ? idOfKey(m.key) : 0 })) }));
+  const r = await withProgress('Moving out of the Vault', real.length, () => copyOutAny(real.map((m) => ({ key: m.key, kind: m.kind, file: m.vaultFile!, name: m.name, mime: m.mime, rel: m.folder, origId: m.vaultOrig === 1 ? idOfKey(m.key) : 0 }))));
   for (const c of r.items) {
     const old = real.find((m) => m.key === c.key)!;
     const nk = `ms:${old.kind}:${c.newId}`;
@@ -143,14 +168,22 @@ export async function addImagesToVault(keys: string[], section: 1 | 2): Promise<
   const rows = ((await db.images.bulkGet(keys)).filter(Boolean) as ImageItem[]);
   const real = rows.length > 0 && await vaultNativeAvailable();
   const removing = real && getSettings().security.vaultHide;
-  vlog(`add ${rows.length} photo(s); real storage ${real ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
+  const enc = real && await safeReadyFor(section);
+  vlog(`add ${rows.length} photo(s); real storage ${real ? 'ON' : 'OFF'}; encrypted ${enc ? 'ON' : 'OFF'}; remove originals ${removing ? 'ON' : 'OFF'}${real ? '' : ' (' + vaultWhyNot() + ')'}`);
   if (!real) { await flagImages(keys, section); return `${keys.length} photo(s) hidden inside the app only. The originals are still in the Gallery: ${vaultWhyNot() || 'real Vault storage is not available'}`; }
-  if (!confirm(WARN(rows.length, removing).replace('file(s)', 'photo(s)'))) return '';
+  if (!confirm((enc ? WARN_SAFE : WARN)(rows.length, removing).replace('file(s)', 'photo(s)'))) return '';
   const need = rows.reduce((t, i) => t + (i.size || 0), 0);
   if (need + 200 * MB > await vaultFreeBytes()) return `Not enough free space for ${Math.round(need / MB)} MB. Nothing was moved.`;
-  const r = await withProgress('Moving photos into the Vault', rows.length, () => V.vaultCopyIn({ items: rows.map((i) => ({ key: i.key, kind: 'image', id: idOfKey(i.key), name: i.name, size: i.size })) }));
+  const r = await withProgress('Moving photos into the Vault', rows.length, async () => {
+    if (enc) {
+      const x = await S.safeCopyIn({ section, items: rows.map((i) => ({ key: i.key, kind: 'image', id: idOfKey(i.key), name: i.name, size: i.size, meta: metaOf(i) })) });
+      return { items: x.items.map((c) => ({ key: c.key, file: c.file, path: '' })), failed: x.failed };
+    }
+    return V.vaultCopyIn({ items: rows.map((i) => ({ key: i.key, kind: 'image', id: idOfKey(i.key), name: i.name, size: i.size })) });
+  });
   for (const c of r.items) await db.images.update(c.key, { vault: section, vaultFile: c.file, vaultPath: c.path, vaultOrig: 1, url: vaultUrl(c.file), thumb: vaultThumbUrl(c.file) });
-  let msg = `${r.items.length} photo(s) moved to the Vault. They are gone from Photos.`;
+  let msg = `${r.items.length} photo(s) moved to the Vault${enc ? ' (encrypted)' : ''}. They are gone from Photos.`;
+  if (!enc && r.items.length) msg += safeHint();
   if (r.failed.length) msg += ` ${r.failed.length} could not be copied and stayed where they were.`;
   vlog(`copied ${r.items.length} photo(s) into app storage, ${r.failed.length} failed`);
   if (removing && r.items.length) msg += await removeOriginals(r.items.map((c) => c.key), () => 'image', true);
@@ -164,7 +197,7 @@ export async function takeImagesOut(keys: string[]): Promise<string> {
   const soft = rows.filter((i) => !i.vaultFile).map((i) => i.key);
   if (soft.length) await flagImages(soft, 0);
   if (!real.length) return `${soft.length} photo(s) moved out of the Vault.`;
-  const r = await withProgress('Moving photos out of the Vault', real.length, () => V.vaultCopyOut({ items: real.map((i) => ({ key: i.key, kind: 'image', file: i.vaultFile!, name: i.name, mime: i.mime, rel: i.folder, origId: i.vaultOrig === 1 ? idOfKey(i.key) : 0 })) }));
+  const r = await withProgress('Moving photos out of the Vault', real.length, () => copyOutAny(real.map((i) => ({ key: i.key, kind: 'image', file: i.vaultFile!, name: i.name, mime: i.mime, rel: i.folder, origId: i.vaultOrig === 1 ? idOfKey(i.key) : 0 }))));
   for (const c of r.items) {
     const nk = `ms:image:${c.newId}`;
     await rekey(c.key, nk);
@@ -214,4 +247,41 @@ export async function reconcileOriginals(section: number): Promise<void> {
     for (const i of imgs) if (!left.has(idOfKey(i.key))) await db.images.update(i.key, { vaultOrig: 0 });
     vlog(`checked ${items.length} original(s): ${c.exist.length} still in the Gallery`);
   } catch { /* plugin without vaultCheck */ }
+}
+
+type OutItem = { key: string; kind: string; file: string; name: string; mime: string; rel: string; origId: number };
+/** Takes files out of the Vault: plain ones through the older plugin, encrypted ones (".hcv") through Safe storage. */
+async function copyOutAny(items: OutItem[]): Promise<{ items: { key: string; newId: number; folder: string }[]; failed: string[] }> {
+  const enc = items.filter((i) => isEncFile(i.file)), plain = items.filter((i) => !isEncFile(i.file));
+  const a = plain.length ? await V.vaultCopyOut({ items: plain }) : { items: [], failed: [] as string[] };
+  let b = { items: [] as { key: string; newId: number; folder: string }[], failed: [] as string[] };
+  if (enc.length) {
+    try { b = await S.safeCopyOut({ items: enc }); } catch (e) { vlog(`take out (encrypted) failed: ${(e as Error).message}`); b = { items: [], failed: enc.map((i) => i.key) }; }
+  }
+  return { items: [...a.items, ...b.items], failed: [...a.failed, ...b.failed] };
+}
+
+/** Files that still sit in the older plain app folder (not encrypted, lost on uninstall). */
+export async function plainVaultFiles(section: number): Promise<{ media: MediaItem[]; photos: ImageItem[] }> {
+  if (!section) return { media: [], photos: [] };
+  const media = await db.media.where('private').equals(section).filter((m) => m.source === 'vault' && !!m.vaultFile && !isEncFile(m.vaultFile)).toArray();
+  const photos = (await db.images.toArray()).filter((i) => i.vault === section && !!i.vaultFile && !isEncFile(i.vaultFile));
+  return { media, photos };
+}
+
+/** Encrypts the older plain Vault files into the .HCC_Vault folder (Safe storage on and this section open). */
+export async function encryptPlainVault(section: 1 | 2): Promise<string> {
+  if (!(await safeReadyFor(section))) return safeKeysKnown() ? 'Open the Vault with your PIN first, and make sure All files access is allowed.' : 'Safe storage is not ready: allow All files access, then open the Vault again with your PIN.';
+  const { media, photos } = await plainVaultFiles(section);
+  const all = [...media.map((m) => ({ key: m.key, file: m.vaultFile!, kind: m.kind, name: m.name, meta: metaOf(m) })), ...photos.map((i) => ({ key: i.key, file: i.vaultFile!, kind: 'image', name: i.name, meta: metaOf(i) }))];
+  if (!all.length) return 'Nothing to encrypt: every Vault file is already encrypted.';
+  vlog(`encrypting ${all.length} older Vault file(s)`);
+  const r = await withProgress('Encrypting older Vault files', all.length, () => S.safeMigrate({ section, items: all }));
+  const isPhoto = new Set(photos.map((i) => i.key));
+  for (const c of r.items) {
+    if (isPhoto.has(c.key)) await db.images.update(c.key, { vaultFile: c.file, vaultPath: '', url: vaultUrl(c.file), thumb: vaultThumbUrl(c.file) });
+    else await db.media.update(c.key, { vaultFile: c.file, vaultPath: '', url: vaultUrl(c.file) });
+  }
+  vlog(`encrypted ${r.items.length}, ${r.failed.length} failed`);
+  return `${r.items.length} file(s) are now encrypted and kept after uninstall.${r.failed.length ? ` ${r.failed.length} could not be converted and stay as they were.` : ''}`;
 }

@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { Empty, Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
 import { patchSettings, useSettings, type Role } from '../settings';
-import { biometricAvailable, clearPin, hasPin, lockAppNow, pinFailed, pinLockedForSec, pinSucceeded, verifyPin } from '../lib/security';
+import { biometricAvailable, clearPin, hasPin, hasPin2, lockAppNow, pinFailed, pinLockedForSec, pinSucceeded, setPin, verifyPin, verifyPin2 } from '../lib/security';
+import { S, safeKeysKnown, safeRefresh, safeRewrap } from '../lib/vault';
 import { isNativePlatform } from '../lib/native';
 import { WEB_UNAVAILABLE } from '../lib/caps';
 import { db } from '../db';
@@ -35,11 +36,33 @@ export function SecuritySettings() {
   return (
     <Protected title="Security">
       <Screen title="Security">
-        {stage === 'create' || stage === 'change' ? <PinPad mode="create" onDone={() => { setStage('idle'); toast('PIN saved'); }} /> : (
+        {stage === 'create' || stage === 'change' ? <PinPad mode="create" title={stage === 'change' ? 'New PIN' : undefined}
+          onSet={stage === 'change' ? async (pin) => {
+            if (hasPin2() && await verifyPin2(pin)) return 'Choose a different PIN';
+            // the encrypted Vault key is wrapped with this PIN: it is re-locked with the new one first, so nothing becomes unreadable
+            const r = await safeRewrap(1, old, pin);
+            if (r === 'noaccess') return 'Allow "All files access" first (Vault > Safe storage): the encrypted Vault must be re-locked with the new PIN.';
+            if (r === 'badpin' || r.startsWith('error:')) return `The encrypted Vault could not be re-locked with the new PIN, so the PIN was not changed (${r}).`;
+            await setPin(pin);
+          } : undefined}
+          onDone={() => { setStage('idle'); setOld(''); toast('PIN saved'); }} /> : (
           <>
             <Section title="PIN">
-              <Row title={hasPin() ? 'Change PIN' : 'Create PIN'} sub="One PIN protects the private folder, app lock and these settings. Stored as a salted PBKDF2 hash." onClick={() => setStage('create')} />
-              {hasPin() && <Row title="Remove PIN" sub="Also disables app lock" onClick={async () => { if (pinLockedForSec() > 0) { toast(`Too many wrong PINs. Wait ${pinLockedForSec()}s.`); return; } const p = prompt('Enter current PIN to remove it'); if (p && (await verifyPin(p))) { pinSucceeded(); clearPin(); toast('PIN removed'); } else if (p) { pinFailed(); toast('Wrong PIN'); } }} />}
+              <Row title={hasPin() ? 'Change PIN' : 'Create PIN'} sub="One PIN protects the private folder, app lock and these settings. Stored as a salted PBKDF2 hash." onClick={async () => {
+                if (!hasPin()) { setStage('create'); return; }
+                if (pinLockedForSec() > 0) { toast(`Too many wrong PINs. Wait ${pinLockedForSec()}s.`); return; }
+                const p = prompt('Enter your current PIN');
+                if (!p) return;
+                if (await verifyPin(p)) { pinSucceeded(); setOld(p); setStage('change'); } else { pinFailed(); toast('Wrong PIN'); }
+              }} />
+              {hasPin() && <Row title="Remove PIN" sub="Also disables app lock" onClick={async () => { if (pinLockedForSec() > 0) { toast(`Too many wrong PINs. Wait ${pinLockedForSec()}s.`); return; } const p = prompt('Enter current PIN to remove it'); if (p && (await verifyPin(p))) {
+                pinSucceeded();
+                const a = await safeRefresh();
+                if (a.plugin && !a.granted && safeKeysKnown()) { toast('Allow "All files access" first: the encrypted Vault is locked with this PIN.', 6000); return; }
+                if (a.plugin && a.granted && a.files > 0) { alert(`The Vault holds ${a.files} encrypted file(s) that are locked with this PIN. Take them out of the Vault first, or change the PIN instead of removing it.`); return; }
+                if (a.plugin && a.granted && a.hasKeys) { try { await S.vaultReset(); } catch { /* no keys to remove */ } }
+                clearPin(); toast('PIN removed');
+              } else if (p) { pinFailed(); toast('Wrong PIN'); } }} />}
               <ToggleRow title="App lock" sub="Ask for PIN on launch and after the app was in background" checked={s.appLock} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { appLock: v } })} />
               <SelectRow title="Lock after background for" value={s.lockAfterMin} options={[0, 1, 5, 15].map((v) => ({ v, l: v ? `${v} min` : 'Immediately' }))} onChange={(v) => patchSettings({ security: { lockAfterMin: v } })} />
               {hasPin() && <Row title="Lock now" onClick={lockAppNow} />}

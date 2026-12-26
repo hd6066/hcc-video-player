@@ -4,6 +4,7 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { decryptText } from './crypto';
 import { nativeShell } from './mediastore';
+import { isEncFile, safePlayerOk } from './vault';
 import { toast } from './toast';
 import type { MediaItem } from '../types';
 import { todayStr } from './util';
@@ -24,6 +25,7 @@ export function nativeUri(m: MediaItem): string | null {
     const [, kind, id] = m.key.split(':');
     return id ? `content://media/external/${kind === 'audio' ? 'audio' : 'video'}/media/${id}` : null;
   }
+  if (m.source === 'vault' && isEncFile(m.vaultFile)) return safePlayerOk() ? `hccvault://${m.vaultFile}` : null; // encrypted: decrypted on the fly by the native player
   if (m.source === 'vault' && m.vaultPath) return `file://${m.vaultPath}`;
   if (m.source === 'url' && m.url && !/\.(m3u8|mpd)(\?|$)/i.test(m.url)) return m.url;
   return null;

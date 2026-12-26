@@ -14,6 +14,28 @@ interface VaultPlugin {
 }
 export const V = registerPlugin<VaultPlugin>('HccVault');
 
+/** Safe storage (HccVaultSafePlugin.java): encrypted files in /storage/emulated/0/.HCC_Vault that survive an uninstall. Also optional. */
+export interface SafeAccess { granted: boolean; sdk: number; root: string; hasKeys: boolean; files: number; free: number; player: boolean; serve: boolean; unlocked1: boolean; unlocked2: boolean }
+interface SafePlugin {
+  vaultAccess(): Promise<SafeAccess>;
+  vaultRequestAccess(): Promise<{ opened: boolean }>;
+  vaultUnlock(o: { pin: string; section?: 1 | 2; create?: boolean }): Promise<{ ok: boolean; created?: boolean; section: number; reason: string }>;
+  vaultLock(): Promise<{ ok: boolean; pending: boolean }>;
+  vaultRewrap(o: { section: 1 | 2; oldPin: string; newPin: string }): Promise<{ ok: boolean; reason: string }>;
+  vaultMerge2(o: { pin2: string }): Promise<{ ok: boolean; reason: string }>;
+  vaultReset(): Promise<{ ok: boolean; reason: string }>;
+  safeCopyIn(o: { section: 1 | 2; items: { key: string; kind: string; id: number; name: string; size: number; meta: string }[] }): Promise<{ items: { key: string; file: string; size: number; meta: boolean }[]; failed: string[] }>;
+  safeMigrate(o: { section: 1 | 2; items: { key: string; file: string; kind: string; name: string; meta: string }[] }): Promise<{ items: { key: string; file: string; size: number }[]; failed: string[] }>;
+  safeCopyOut(o: { items: { key: string; kind: string; file: string; name: string; mime: string; rel: string; origId: number }[] }): Promise<{ items: { key: string; newId: number; folder: string }[]; failed: string[] }>;
+  safeRemove(o: { files: string[] }): Promise<{ removed: number }>;
+  safeMeta(o: { file: string; meta: string }): Promise<{ ok: boolean }>;
+  addListener(name: 'vaultProgress', cb: (e: { done: number; total: number; name: string }) => void): Promise<{ remove: () => Promise<void> }>;
+}
+export const S = registerPlugin<SafePlugin>('HccVaultSafe');
+
+/** Encrypted Vault files end in ".hcv" (random name); older plain ones keep the "kind-id-name" form. */
+export const isEncFile = (f?: string) => !!f && f.endsWith('.hcv');
+
 export const vaultUrl = (file: string) => `/_hcc_media_/vault/${encodeURIComponent(file)}`;
 export const vaultThumbUrl = (file: string) => `/_hcc_thumb_/v/${encodeURIComponent(file)}`;
 
@@ -52,6 +74,69 @@ export async function vaultStatus(): Promise<{ native: boolean; sdk: number; fre
 }
 export const vaultFreeBytes = () => V.vaultFree().then((r) => r.free).catch(() => Infinity);
 
+/* ---- Safe storage state ---- */
+const KEYSK = 'hcc.vault.keys';
+const NOSAFE: SafeAccess & { plugin: boolean } = { plugin: false, granted: false, sdk: 0, root: '', hasKeys: false, files: 0, free: 0, player: false, serve: false, unlocked1: false, unlocked2: false };
+let safe = NOSAFE;
+const safeSubs = new Set<() => void>();
+const setSafe = (v: typeof NOSAFE) => { safe = v; safeSubs.forEach((f) => f()); };
+/** True once an encrypted Vault key file has been seen on this phone (kept even if the permission is later taken away). */
+export const safeKeysKnown = () => { try { return localStorage.getItem(KEYSK) === '1'; } catch { return false; } };
+export const safeState = () => safe;
+export const useSafe = () => useSyncExternalStore((cb) => { safeSubs.add(cb); return () => safeSubs.delete(cb); }, () => safe);
+/** Can a native video that lives in the encrypted Vault be played by the native player? (sync: uses the last refresh) */
+export const safePlayerOk = () => safe.plugin && safe.granted && safe.player;
+
+export async function safeRefresh(): Promise<typeof NOSAFE> {
+  if (!Capacitor.isNativePlatform()) { setSafe(NOSAFE); return NOSAFE; }
+  try {
+    const a = await S.vaultAccess();
+    if (a.hasKeys) { try { localStorage.setItem(KEYSK, '1'); } catch { /* ignore */ } }
+    setSafe({ ...a, plugin: true });
+  } catch { setSafe(NOSAFE); }
+  return safe;
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) void safeRefresh(); });
+
+export type SafeResult = 'skip' | 'ok' | 'created' | 'badpin' | 'nokeys' | 'noaccess' | 'locked' | `error:${string}`;
+/** Opens the encrypted key of a section with the PIN just typed. 'skip' = Safe storage is not in use (web, old build, or no All files access yet). */
+export async function safeUnlock(pin: string, section: 1 | 2): Promise<SafeResult> {
+  const a = await safeRefresh();
+  if (!a.plugin || !a.granted) return 'skip';
+  try {
+    const r = await S.vaultUnlock({ pin, section, create: true });
+    await safeRefresh();
+    if (r.ok) { try { localStorage.setItem(KEYSK, '1'); } catch { /* ignore */ } return r.created ? 'created' : 'ok'; }
+    return r.reason === 'badpin' ? 'badpin' : `error:${r.reason}`;
+  } catch (e) { return `error:${(e as Error)?.message ?? 'failed'}`; }
+}
+/** Forgets the keys in memory (the native player keeps them until it closes). */
+export function safeLock(): void {
+  if (!Capacitor.isNativePlatform() || !safe.plugin) return;
+  void S.vaultLock().then(() => safeRefresh(), () => undefined);
+}
+/** Is this section open for encrypting right now? */
+export async function safeReadyFor(section: 1 | 2): Promise<boolean> {
+  const a = await safeRefresh();
+  return a.plugin && a.granted && (section === 1 ? a.unlocked1 : a.unlocked2);
+}
+/** The PIN of a section changes: the key is re-locked with the new PIN first. */
+export async function safeRewrap(section: 1 | 2, oldPin: string, newPin: string): Promise<SafeResult> {
+  const a = await safeRefresh();
+  if (!a.plugin) return 'skip';
+  if (!a.granted) return safeKeysKnown() ? 'noaccess' : 'skip';
+  try { const r = await S.vaultRewrap({ section, oldPin, newPin }); return r.ok ? 'ok' : r.reason === 'nokeys' ? 'nokeys' : 'badpin'; }
+  catch (e) { return `error:${(e as Error)?.message ?? 'failed'}`; }
+}
+/** The second password is removed: its key joins section 1 (section 1 must be open). */
+export async function safeMerge2(pin2: string): Promise<SafeResult> {
+  const a = await safeRefresh();
+  if (!a.plugin) return 'skip';
+  if (!a.granted) return safeKeysKnown() ? 'noaccess' : 'skip';
+  try { const r = await S.vaultMerge2({ pin2 }); return r.ok ? 'ok' : r.reason === 'nokeys' ? 'nokeys' : r.reason === 'locked' ? 'locked' : 'badpin'; }
+  catch (e) { return `error:${(e as Error)?.message ?? 'failed'}`; }
+}
+
 /* ---- progress banner for long copies ---- */
 export interface VaultJob { label: string; done: number; total: number; name: string }
 let job: VaultJob | null = null;
@@ -62,9 +147,11 @@ export const useVaultJob = () => useSyncExternalStore((cb) => { subs.add(cb); re
 /** Runs fn while listening for the native progress events and showing the banner. */
 export async function withProgress<T>(label: string, total: number, fn: () => Promise<T>): Promise<T> {
   setVaultJob({ label, done: 0, total, name: '' });
-  let h: { remove: () => Promise<void> } | undefined;
-  try { h = await V.addListener('vaultProgress', (e) => setVaultJob({ label, done: e.done, total: e.total, name: e.name })); } catch { /* no events: banner stays at 0 */ }
-  try { return await fn(); } finally { setVaultJob(null); try { await h?.remove(); } catch { /* ignore */ } }
+  const hs: { remove: () => Promise<void> }[] = [];
+  for (const P of [V, S] as { addListener: VaultPlugin['addListener'] }[]) {
+    try { hs.push(await P.addListener('vaultProgress', (e) => setVaultJob({ label, done: e.done, total: e.total, name: e.name }))); } catch { /* no events: banner stays at 0 */ }
+  }
+  try { return await fn(); } finally { setVaultJob(null); for (const h of hs) { try { await h.remove(); } catch { /* ignore */ } } }
 }
 
 /** After a file got a new id (restored into the Gallery) every record that points at the old key follows it. */
@@ -85,5 +172,7 @@ export async function rekey(oldKey: string, newKey: string): Promise<void> {
 export async function removeVaultFiles(files: string[]): Promise<void> {
   const f = files.filter(Boolean);
   if (!f.length || !Capacitor.isNativePlatform()) return;
-  try { await V.vaultRemove({ files: f }); } catch { /* plugin missing or file already gone */ }
+  const enc = f.filter(isEncFile), plain = f.filter((x) => !isEncFile(x));
+  if (plain.length) { try { await V.vaultRemove({ files: plain }); } catch { /* plugin missing or file already gone */ } }
+  if (enc.length) { try { await S.safeRemove({ files: enc }); } catch { /* plugin missing or file already gone */ } }
 }
