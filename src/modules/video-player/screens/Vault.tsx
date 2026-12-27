@@ -5,7 +5,7 @@ import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
 import { importPicked, pickFiles } from '../lib/files';
-import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
+import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, flushVaultState, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
 import { S, V, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { hasPin, hasPin2, lockPrivate, removePin2, setPin, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
 import { nav, q, useRoute } from '../lib/router';
@@ -52,13 +52,15 @@ function useVault() {
     void (async () => {
       try {
         const r = await restoreFromSafe();
-        if (r.restored) toast(`${r.restored} file(s) restored from your encrypted Vault folder.${r.noDetails ? ` ${r.noDetails} had no saved details and show as "Restored ...".` : ''}`, 8000);
+        if (r.restored) toast(`${r.restored} file(s) restored from your encrypted Vault folder.${r.withState ? ` Playback positions, history and notes came back for ${r.withState}.` : ''}${r.noDetails ? ` ${r.noDetails} had no saved details and show as "Restored ...".` : ''}`, 8000);
       } catch (e) { toast(`Could not look through the encrypted folder: ${(e as Error).message}`, 6000); }
     })();
   }, [section]);
   const pending = useLiveQuery(() => pendingOriginals(section), [section, items.length, photos.length], 0);
   const soft = useLiveQuery(() => softHidden(section), [section, items.length, photos.length], { media: [] as string[], photos: [] as string[] });
   const keyOpen = section === 1 ? safe.unlocked1 : safe.unlocked2;
+  // playback details that changed while the key was closed are written as soon as the Vault is open
+  useEffect(() => { if (section && keyOpen) { const t = setTimeout(() => { void flushVaultState(); }, 1500); return () => clearTimeout(t); } }, [section, keyOpen]);
   const act = {
     removePending: async () => { toast(await removePendingOriginals(section), 6000); },
     upgradeSoft: async () => { setBusy(true); try { toast(await upgradeSoftHidden(section as Sec), 9000); } catch (e) { toast((e as Error).message || 'Moving failed', 9000); } setBusy(false); },
@@ -164,7 +166,7 @@ function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () 
         </>)
         : !safe.backup ? <p className="text-sm text-muted">Backup is not part of this app build. Everything else in the Vault works.</p>
         : (<>
-          <p className="mb-2 text-xs text-muted">The backup is a folder with your encrypted files and their key file. It opens only with your PIN. Older plain files, playback positions, history and notes are not included.</p>
+          <p className="mb-2 text-xs text-muted">The backup is a folder with your encrypted files and their key file. It opens only with your PIN. Playback positions, history, bookmarks and notes are included as of their last save. Older plain files are not.</p>
           <div className="card divide-y divide-white/5 overflow-hidden">
             <Row icon={<Archive />} title="Export backup to a folder" sub="Copies the encrypted files and their key file into a folder you pick, for example on an SD card, a USB drive or a cloud-synced folder." onClick={async () => {
               if (busy) return;
@@ -478,7 +480,7 @@ export function RestoreBox() {
         : <button className="mx-auto block text-xs text-muted underline" onClick={() => setOpen(true)}>Reinstalled the app? Restore your earlier Vault</button>}
       <Sheet open={open} onClose={() => setOpen(false)} title="Restore earlier Vault" tall>
         <div className="space-y-3 text-sm">
-          <p className="text-xs text-muted">Your encrypted Vault files stay on the phone in the hidden folder .HCC_Vault even after the app is uninstalled. Allow file access, type the PIN you used, and they come back. Only the files and their names, folders and favourites return; playback positions, history and notes do not.</p>
+          <p className="text-xs text-muted">Your encrypted Vault files stay on the phone in the hidden folder .HCC_Vault even after the app is uninstalled. Allow file access, type the PIN you used, and they come back. Names, folders and favourites return, and so do playback positions, history, bookmarks and notes as of their last save (saved shortly after each change, when you leave the player and when you open the Vault).</p>
           {!safe.granted ? (<>
             <p>Step 1: allow Android's "All files access" for this app, then come back here.</p>
             <button className="btn btn-primary w-full" onClick={async () => { try { await S.vaultRequestAccess(); } catch (e) { setMsg((e as Error).message || 'Could not open the permission page'); } }}>Allow All files access</button>

@@ -2,9 +2,10 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
-import { B, S, V, isEncFile, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
+import { B, S, V, isEncFile, onBeforeSafeLock, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
 import { mimeOf } from './util';
 import type { ImageItem, MediaItem } from '../types';
+import type { Table } from 'dexie';
 
 const idOfKey = (k: string) => Number(k.split(':')[2]);
 const MB = 1024 * 1024;
@@ -22,6 +23,124 @@ function metaOf(r: MediaItem | ImageItem): string {
   const o = { ...r } as unknown as Record<string, unknown>;
   for (const k of ['url', 'thumb', 'vaultPath', 'vaultFile', 'vaultOrig', 'authEnc', 'stored']) delete o[k];
   return JSON.stringify(o);
+}
+
+/* ---------------- playback details (position, history, bookmarks, notes, settings) kept in the same encrypted details ---------------- */
+
+const STATE_MAX = 40_000; // bytes of JSON per file; the oldest bookmarks, notes and history entries are dropped first
+const cut = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+
+/** What the app knows about one video / audio file besides its list row. Keys are left out: they are new after a reinstall. */
+async function stateOf(key: string): Promise<Record<string, unknown> | null> {
+  const [pos, hist, bms, notes, pv, sk, ln] = await Promise.all([
+    db.positions.get(key), db.history.where('key').equals(key).toArray(), db.bookmarks.where('key').equals(key).toArray(),
+    db.notes.where('key').equals(key).toArray(), db.perVideo.get(key), db.skips.get(key), db.learning.get(key),
+  ]);
+  const build = (cap: number) => {
+    const st: Record<string, unknown> = {};
+    if (pos) st.pos = { p: pos.position, d: pos.duration, u: pos.updatedAt, c: pos.completed };
+    if (hist.length) st.hist = hist.map((h) => h.at).sort((a, b) => b - a).slice(0, Math.min(cap, 30));
+    if (bms.length) st.bm = bms.slice(-cap).map((b) => ({ t: b.t, l: cut(b.label, 200), k: b.kind, x: cut(b.text, 1000), a: cut(b.author, 80), c: b.createdAt }));
+    if (notes.length) st.nt = notes.slice(-cap).map((n) => ({ t: n.t, x: cut(n.text, 4000), c: n.createdAt }));
+    if (pv) { const { key: _k, subId: _s, ...rest } = pv; if (Object.keys(rest).length) st.pv = rest; }
+    if (sk) { const { key: _k, ...rest } = sk; if (Object.keys(rest).length) st.sk = rest; }
+    if (ln) st.ln = { w: ln.watched, c: ln.completed, a: ln.lastAt };
+    return st;
+  };
+  for (const cap of [200, 80, 30, 10, 0]) {
+    const st = build(cap);
+    if (!Object.keys(st).length) return null;
+    if (JSON.stringify(st).length <= STATE_MAX) return st;
+  }
+  return null;
+}
+
+/** The encrypted details of a video / audio row: the row itself plus its playback details. */
+async function metaFull(m: MediaItem): Promise<string> {
+  const o = JSON.parse(metaOf(m)) as Record<string, unknown>;
+  const st = await stateOf(m.key);
+  if (st) o.state = st;
+  return JSON.stringify(o);
+}
+
+/** Gives back the playback details found in a restored file's details. Returns true when anything was restored. */
+async function applyState(key: string, section: 1 | 2, raw: unknown): Promise<boolean> {
+  if (!raw || typeof raw !== 'object') return false;
+  const st = raw as Record<string, unknown>;
+  const rec = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+  let any = false;
+  quiet++; // these rows come FROM the encrypted details: writing them back would be pointless
+  try {
+  await db.transaction('rw', [db.positions, db.history, db.bookmarks, db.notes, db.perVideo, db.skips, db.learning], async () => {
+    const p = rec(st.pos);
+    if (typeof p.p === 'number') { await db.positions.put({ key, position: num(p.p), duration: num(p.d), updatedAt: num(p.u) || Date.now(), completed: p.c === 1 ? 1 : 0, private: section }); any = true; }
+    if (Array.isArray(st.hist)) { const rows = (st.hist as unknown[]).filter((a) => typeof a === 'number').map((a) => ({ key, at: a as number, private: section })); if (rows.length) { await db.history.bulkAdd(rows); any = true; } }
+    if (Array.isArray(st.bm)) {
+      const kinds = ['bookmark', 'doubt', 'chapter', 'revise', 'comment'];
+      const rows = (st.bm as unknown[]).map(rec).filter((b) => typeof b.t === 'number').map((b) => ({ key, t: num(b.t), label: str(b.l), kind: (kinds.includes(str(b.k)) ? str(b.k) : 'bookmark') as 'bookmark', text: str(b.x) || undefined, author: str(b.a) || undefined, createdAt: num(b.c) || Date.now() }));
+      if (rows.length) { await db.bookmarks.bulkAdd(rows); any = true; }
+    }
+    if (Array.isArray(st.nt)) {
+      const rows = (st.nt as unknown[]).map(rec).filter((n) => typeof n.x === 'string').map((n) => ({ key, t: typeof n.t === 'number' ? n.t : null, text: str(n.x), createdAt: num(n.c) || Date.now() }));
+      if (rows.length) { await db.notes.bulkAdd(rows); any = true; }
+    }
+    const pv = rec(st.pv); if (Object.keys(pv).length) { await db.perVideo.put({ ...pv, key } as never); any = true; }
+    const sk = rec(st.sk); if (Object.keys(sk).length) { await db.skips.put({ ...sk, key } as never); any = true; }
+    const ln = rec(st.ln); if (Object.keys(ln).length) { await db.learning.put({ key, watched: num(ln.w), completed: ln.c === 1 ? 1 : 0, lastAt: num(ln.a) }); any = true; }
+  });
+  } finally { quiet--; }
+  return any;
+}
+
+/* Which files have playback details that are not yet written into their encrypted details. Kept in localStorage, so a lock, a closed app or a
+   restart does not lose the list: the details are written the next time the Vault key is open. */
+const DIRTY_K = 'hcc.vstate.dirty';
+const dirty = new Set<string>((() => { try { const a = JSON.parse(localStorage.getItem(DIRTY_K) || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; } })());
+const saveDirty = () => { try { localStorage.setItem(DIRTY_K, JSON.stringify([...dirty].slice(-500))); } catch { /* ignore */ } };
+let stateTimer: ReturnType<typeof setTimeout> | undefined;
+const encKeyCache = new Map<string, { v: boolean; t: number }>();
+
+async function isEncKey(key: string): Promise<boolean> {
+  const c = encKeyCache.get(key);
+  if (c && Date.now() - c.t < 60_000) return c.v;
+  const r = await db.media.get(key);
+  const v = !!r && isEncFile(r.vaultFile);
+  if (encKeyCache.size > 500) encKeyCache.clear();
+  encKeyCache.set(key, { v, t: Date.now() });
+  return v;
+}
+
+/** Remember that this file's playback details changed (only files that are encrypted in the Vault are tracked). */
+let quiet = 0;
+export function markVaultState(key: string, force = false): void {
+  if (!key || quiet) return;
+  if (force) encKeyCache.delete(key);
+  setTimeout(() => {
+    void (force ? Promise.resolve(true) : isEncKey(key)).then((y) => {
+      if (!y) return;
+      dirty.add(key); saveDirty();
+      if (!stateTimer) stateTimer = setTimeout(() => { stateTimer = undefined; void flushVaultState(); }, 30_000);
+    }).catch(() => undefined);
+  }, 0);
+}
+
+let flushing: Promise<void> | null = null;
+/** Writes the pending playback details into the encrypted details of their files (needs the file's Vault section to be open; others stay pending). */
+export function flushVaultState(): Promise<void> | undefined {
+  if (!dirty.size) return undefined;
+  if (flushing) return flushing;
+  const a = safeState();
+  if (!a.plugin || !a.granted || !(a.unlocked1 || a.unlocked2)) return undefined;
+  flushing = (async () => {
+    try {
+      for (const key of [...dirty]) {
+        const row = await db.media.get(key);
+        if (!row || !isEncFile(row.vaultFile)) { dirty.delete(key); continue; }
+        try { await S.safeMeta({ file: row.vaultFile!, meta: await metaFull(row) }); dirty.delete(key); } catch { /* that section is closed: stays pending */ }
+      }
+    } finally { saveDirty(); flushing = null; }
+  })();
+  return flushing;
 }
 
 /** Why the files went to the older, unencrypted storage (empty when Safe storage was used or is not relevant). */
@@ -53,13 +172,15 @@ export async function addMediaToVault(keys: string[], section: 1 | 2): Promise<s
   if (need + 200 * MB > await vaultFreeBytes()) return `Not enough free space for ${Math.round(need / MB)} MB. Nothing was moved.`;
   const r = await withProgress('Moving into the Vault', dev.length, async () => {
     if (enc) {
-      const x = await S.safeCopyIn({ section, items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size, meta: metaOf(m) })) });
+      const items = await Promise.all(dev.map(async (m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size, meta: await metaFull(m) })));
+      const x = await S.safeCopyIn({ section, items });
       return { items: x.items.map((c) => ({ key: c.key, file: c.file, path: '' })), failed: x.failed };
     }
     return V.vaultCopyIn({ items: dev.map((m) => ({ key: m.key, kind: m.kind, id: idOfKey(m.key), name: m.name, size: m.size })) });
   });
   vlog(`copied ${r.items.length} into ${enc ? 'encrypted' : 'app'} storage, ${r.failed.length} failed`);
   for (const c of r.items) {
+    encKeyCache.delete(c.key);
     await db.media.update(c.key, { source: 'vault', private: section, vaultFile: c.file, vaultPath: c.path, vaultOrig: 1, url: vaultUrl(c.file), stored: 0 });
     await db.positions.where('key').equals(c.key).modify({ private: section });
     await db.history.where('key').equals(c.key).modify({ private: section });
@@ -274,7 +395,7 @@ export async function plainVaultFiles(section: number): Promise<{ media: MediaIt
 export async function encryptPlainVault(section: 1 | 2): Promise<string> {
   if (!(await safeReadyFor(section))) return safeKeysKnown() ? 'Open the Vault with your PIN first, and make sure All files access is allowed.' : 'Safe storage is not ready: allow All files access, then open the Vault again with your PIN.';
   const { media, photos } = await plainVaultFiles(section);
-  const all = [...media.map((m) => ({ key: m.key, file: m.vaultFile!, kind: m.kind, name: m.name, meta: metaOf(m) })), ...photos.map((i) => ({ key: i.key, file: i.vaultFile!, kind: 'image', name: i.name, meta: metaOf(i) }))];
+  const all = [...(await Promise.all(media.map(async (m) => ({ key: m.key, file: m.vaultFile!, kind: m.kind, name: m.name, meta: await metaFull(m) })))), ...photos.map((i) => ({ key: i.key, file: i.vaultFile!, kind: 'image', name: i.name, meta: metaOf(i) }))];
   if (!all.length) return 'Nothing to encrypt: every Vault file is already encrypted.';
   vlog(`encrypting ${all.length} older Vault file(s)`);
   const r = await withProgress('Encrypting older Vault files', all.length, () => S.safeMigrate({ section, items: all }));
@@ -313,16 +434,17 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /**
  * Rebuilds the list rows of encrypted Vault files that are in .HCC_Vault but not in the app (new install, cleared data) from their
- * encrypted details. Only sections whose key is open are restored. Playback positions, history, notes and bookmarks are not part of it.
+ * encrypted details. Only sections whose key is open are restored. Playback position, history, bookmarks and notes are restored from the same details (the `state` part).
  */
-export async function restoreFromSafe(): Promise<{ restored: number; closed: number; noDetails: number }> {
+export async function restoreFromSafe(): Promise<{ restored: number; closed: number; noDetails: number; withState: number }> {
   const a = await safeRefresh();
-  if (!a.plugin || !a.granted || !(a.unlocked1 || a.unlocked2)) return { restored: 0, closed: 0, noDetails: 0 };
+  if (!a.plugin || !a.granted || !(a.unlocked1 || a.unlocked2)) return { restored: 0, closed: 0, noDetails: 0, withState: 0 };
   const known = await encRowNames();
   const r = await S.safeScan({ known });
   const now = Date.now();
   const media: MediaItem[] = [];
   const imgs: ImageItem[] = [];
+  const states: { key: string; section: 1 | 2; raw: unknown }[] = [];
   let noDetails = 0;
   for (const it of r.items) {
     let m: Record<string, unknown> = {};
@@ -337,14 +459,17 @@ export async function restoreFromSafe(): Promise<{ restored: number; closed: num
       imgs.push({ key: `vault:image:${stem}`, name, ext, size: it.size, width: num(m.width), height: num(m.height), lastModified: num(m.lastModified) || now, addedAt: num(m.addedAt) || now, folder, mime: str(m.mime) || mimeOf(ext), url: vaultUrl(it.file), thumb: vaultThumbUrl(it.file), favorite: m.favorite === 1 ? 1 : 0, vault: section, vaultFile: it.file, vaultPath: '', vaultOrig: 0 });
     } else {
       const kind = it.kind === 1 ? 'audio' : 'video';
-      media.push({ key: `vault:${kind}:${stem}`, name, kind, size: it.size, duration: num(m.duration), width: num(m.width), height: num(m.height), lastModified: num(m.lastModified) || now, folder, ext, mime: str(m.mime) || mimeOf(ext), addedAt: num(m.addedAt) || now, favorite: m.favorite === 1 ? 1 : 0, hidden: m.hidden === 1 ? 1 : 0, private: section, source: 'vault', vaultFile: it.file, vaultPath: '', vaultOrig: 0, url: vaultUrl(it.file), stored: 0, unsupported: 0, playCount: 0, lastPlayed: 0 });
+      if (m.state) states.push({ key: `vault:${kind}:${stem}`, section, raw: m.state });
+      media.push({ key: `vault:${kind}:${stem}`, name, kind, size: it.size, duration: num(m.duration), width: num(m.width), height: num(m.height), lastModified: num(m.lastModified) || now, folder, ext, mime: str(m.mime) || mimeOf(ext), addedAt: num(m.addedAt) || now, favorite: m.favorite === 1 ? 1 : 0, hidden: m.hidden === 1 ? 1 : 0, private: section, source: 'vault', vaultFile: it.file, vaultPath: '', vaultOrig: 0, url: vaultUrl(it.file), stored: 0, unsupported: 0, playCount: num(m.playCount), lastPlayed: num(m.lastPlayed) });
     }
   }
   if (media.length) await db.media.bulkPut(media);
   if (imgs.length) await db.images.bulkPut(imgs);
+  let withState = 0;
+  for (const x of states) { try { if (await applyState(x.key, x.section, x.raw)) withState++; } catch { /* a damaged entry: the file itself is restored anyway */ } }
   const restored = media.length + imgs.length;
-  if (restored) vlog(`restored ${restored} encrypted file(s) from .HCC_Vault (${noDetails} without details); ${r.closed} still locked`);
-  return { restored, closed: r.closed, noDetails };
+  if (restored) vlog(`restored ${restored} encrypted file(s) from .HCC_Vault (${noDetails} without details, ${withState} with playback details); ${r.closed} still locked`);
+  return { restored, closed: r.closed, noDetails, withState };
 }
 
 /** A rename / favourite / folder change of an encrypted Vault file is written to its encrypted details too, so a reinstall brings it back as it was. */
@@ -363,12 +488,20 @@ export function initSidecarSync(): void {
         if (!row || !isEncFile(row.vaultFile)) return;
         const a = safeState();
         if (!a.plugin || !a.granted) return;
-        await S.safeMeta({ file: row.vaultFile!, meta: metaOf(row) });
+        await S.safeMeta({ file: row.vaultFile!, meta: table === 'media' ? await metaFull(row as MediaItem) : metaOf(row) });
       } catch { /* locked or gone: the details stay as they were */ }
     }, 1500));
   };
   db.media.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('media', String(pk)); });
   db.images.hook('updating', (mods, pk) => { if (WATCH.some((k) => k in (mods as Record<string, unknown>))) queue('images', String(pk)); });
+  // playback details: written 30 s after the first change (not after every position save), before the key is locked, and when the Vault opens
+  for (const t of [db.positions, db.history, db.bookmarks, db.notes, db.perVideo, db.skips, db.learning] as unknown as Table<{ key: string }, unknown>[]) {
+    t.hook('creating', (_pk, obj) => { markVaultState((obj as { key: string }).key); });
+    t.hook('updating', (_m, pk, obj) => { markVaultState((obj as { key?: string })?.key ?? String(pk)); });
+    t.hook('deleting', (pk, obj) => { markVaultState((obj as { key?: string })?.key ?? String(pk)); });
+  }
+  db.media.hook('updating', (mods, pk) => { const m = mods as Record<string, unknown>; if ('playCount' in m || 'lastPlayed' in m) markVaultState(String(pk)); });
+  onBeforeSafeLock(flushVaultState);
 }
 
 /* ---------------- Backup: Export to / Import from a folder the person picks ---------------- */
@@ -381,9 +514,10 @@ export async function exportVaultBackup(): Promise<string> {
   if (!a.plugin || !a.granted) throw new Error('Turn on Safe storage first (All files access).');
   if (!a.backup) throw new Error('Backup is not part of this app build.');
   if (a.files === 0) throw new Error('There are no encrypted Vault files to back up yet.');
+  try { await flushVaultState(); } catch { /* the details written so far are exported */ }
   const r = await withProgress('Writing the backup', a.files, () => B.safeExport());
   if (r.cancelled) return '';
-  if (r.ok) return `Backup saved in "${r.where}/${r.folder}": ${r.copied} encrypted file(s), ${mbText(r.bytes || 0)}. It opens only with your PIN (the one you have now). Keep a second copy somewhere else too, for example on a computer. Older plain Vault files, playback positions, history and notes are not in it.`;
+  if (r.ok) return `Backup saved in "${r.where}/${r.folder}": ${r.copied} encrypted file(s), ${mbText(r.bytes || 0)}. It opens only with your PIN (the one you have now). Keep a second copy somewhere else too, for example on a computer. Playback positions, history, bookmarks and notes are in it as they were at the last save. Older plain Vault files are not in it.`;
   return `The backup is NOT complete: ${r.failed} file(s) could not be copied to "${r.where}/${r.folder}". Check the free space there, delete that folder and try another place.`;
 }
 

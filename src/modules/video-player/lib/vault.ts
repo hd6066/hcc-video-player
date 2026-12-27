@@ -120,9 +120,16 @@ export async function safeUnlock(pin: string, section: 1 | 2): Promise<SafeResul
   } catch (e) { return `error:${(e as Error)?.message ?? 'failed'}`; }
 }
 /** Forgets the keys in memory (the native player keeps them until it closes). */
+let beforeLock: (() => Promise<void> | undefined) | null = null;
+/** vaultMove registers a function that writes pending playback details into the encrypted files; it must run while the key is still open. */
+export const onBeforeSafeLock = (f: () => Promise<void> | undefined) => { beforeLock = f; };
 export function safeLock(): void {
   if (!Capacitor.isNativePlatform() || !safe.plugin) return;
-  void S.vaultLock().then(() => safeRefresh(), () => undefined);
+  const pre = beforeLock ? beforeLock() : undefined;
+  const lock = () => S.vaultLock().then(() => safeRefresh(), () => undefined);
+  if (!pre) { void lock(); return; }
+  // the key is wiped after the pending details are written, but never later than 3 s
+  void Promise.race([pre.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 3000))]).then(lock);
 }
 /** Is this section open for encrypting right now? */
 export async function safeReadyFor(section: 1 | 2): Promise<boolean> {
