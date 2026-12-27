@@ -7,7 +7,8 @@ import { Home as HomeIcon, Film, Music2, ListVideo, Settings as Cog } from 'luci
 import Home from './screens/Home';
 import { Library } from './screens/Library';
 import { Duplicates, Folders, PlaylistDetail, Playlists, QueueScreen } from './screens/Browse';
-import { Compare, Downloads, Info, Learning, Network, Private } from './screens/Tools';
+import { Compare, Downloads, Info, Learning, Network } from './screens/Tools';
+import { Private } from './screens/Vault';
 import { PipManager } from './ui/PipManager';
 import Dashboard from './screens/Dashboard';
 import { SettingsRouter } from './screens/Settings';
