@@ -4,8 +4,10 @@ import { mediaStoreUrl } from './mediastore';
 import { moveOutOfPrivate, moveToPrivate } from './files';
 import { B, S, V, isEncFile, onBeforeSafeLock, safeRefresh, rekey, removeVaultFiles, safeKeysKnown, safeReadyFor, safeState, vaultFreeBytes, vaultNativeAvailable, vaultThumbUrl, vaultUrl, vaultWhyNot, vlog, withProgress } from './vault';
 import { mimeOf } from './util';
+import { noteBackup } from './vaultReminder';
 import type { ImageItem, MediaItem } from '../types';
 import type { Table } from 'dexie';
+import { Capacitor } from '@capacitor/core';
 
 const idOfKey = (k: string) => Number(k.split(':')[2]);
 const MB = 1024 * 1024;
@@ -103,7 +105,7 @@ const encKeyCache = new Map<string, { v: boolean; t: number }>();
 async function isEncKey(key: string): Promise<boolean> {
   const c = encKeyCache.get(key);
   if (c && Date.now() - c.t < 60_000) return c.v;
-  const r = await db.media.get(key);
+  const r = (await db.media.get(key)) ?? (await db.images.get(key));
   const v = !!r && isEncFile(r.vaultFile);
   if (encKeyCache.size > 500) encKeyCache.clear();
   encKeyCache.set(key, { v, t: Date.now() });
@@ -112,16 +114,14 @@ async function isEncKey(key: string): Promise<boolean> {
 
 /** Remember that this file's playback details changed (only files that are encrypted in the Vault are tracked). */
 let quiet = 0;
+const addDirty = (key: string) => {
+  dirty.add(key); saveDirty();
+  if (!stateTimer) stateTimer = setTimeout(() => { stateTimer = undefined; void flushVaultState(); }, 30_000);
+};
 export function markVaultState(key: string, force = false): void {
   if (!key || quiet) return;
-  if (force) encKeyCache.delete(key);
-  setTimeout(() => {
-    void (force ? Promise.resolve(true) : isEncKey(key)).then((y) => {
-      if (!y) return;
-      dirty.add(key); saveDirty();
-      if (!stateTimer) stateTimer = setTimeout(() => { stateTimer = undefined; void flushVaultState(); }, 30_000);
-    }).catch(() => undefined);
-  }, 0);
+  if (force) { encKeyCache.delete(key); addDirty(key); return; } // the caller knows the file: listed at once, so it can be written right away
+  setTimeout(() => { void isEncKey(key).then((y) => { if (y) addDirty(key); }).catch(() => undefined); }, 0);
 }
 
 let flushing: Promise<void> | null = null;
@@ -134,9 +134,10 @@ export function flushVaultState(): Promise<void> | undefined {
   flushing = (async () => {
     try {
       for (const key of [...dirty]) {
-        const row = await db.media.get(key);
+        const med = await db.media.get(key);
+        const row = med ?? (await db.images.get(key));
         if (!row || !isEncFile(row.vaultFile)) { dirty.delete(key); continue; }
-        try { await S.safeMeta({ file: row.vaultFile!, meta: await metaFull(row) }); dirty.delete(key); } catch { /* that section is closed: stays pending */ }
+        try { await S.safeMeta({ file: row.vaultFile!, meta: med ? await metaFull(med) : metaOf(row) }); dirty.delete(key); } catch { /* that section is closed: stays pending */ }
       }
     } finally { saveDirty(); flushing = null; }
   })();
@@ -480,6 +481,7 @@ export function initSidecarSync(): void {
   syncOn = true;
   const WATCH = ['name', 'favorite', 'folder', 'hidden', 'duration', 'width', 'height', 'mime', 'ext', 'size'];
   const queue = (table: 'media' | 'images', key: string) => {
+    markVaultState(key); // kept as "not yet written" too, so a lock within the next 1.5 s cannot lose a rename
     clearTimeout(syncTimers.get(key));
     syncTimers.set(key, setTimeout(async () => {
       syncTimers.delete(key);
@@ -504,19 +506,58 @@ export function initSidecarSync(): void {
   onBeforeSafeLock(flushVaultState);
 }
 
+/* ---------------- Rename a folder inside the Vault ---------------- */
+
+/** Why a folder name is not acceptable ('' when it is). Characters Android refuses in folder names are not allowed, because "Out" creates the folder again. */
+export function folderNameProblem(name: string): string {
+  const n = name.trim();
+  if (!n) return 'Type a name.';
+  if (n === '.' || n === '..' || /[\\/:*?"<>|\u0000-\u001f]/.test(n)) return 'These characters cannot be used: \\ / : * ? " < > |';
+  if (n.length > 60) return 'Use at most 60 characters.';
+  return '';
+}
+
+/** Renames the last part of the folder path for the given Vault files (videos / audio, or photos). Nothing moves on the phone: the files stay
+ *  encrypted where they are, only their folder name in the Vault changes (and is written into their encrypted details).
+ *  Files that are only hidden inside the app keep their phone folder, because the next gallery scan would bring the old name back. */
+export async function renameVaultFolder(table: 'media' | 'images', keys: string[], name: string): Promise<{ renamed: number; skipped: number; folder: string }> {
+  const bad = folderNameProblem(name);
+  if (bad) throw new Error(bad);
+  const native = Capacitor.isNativePlatform();
+  const rows = (table === 'media' ? await db.media.bulkGet(keys) : await db.images.bulkGet(keys)).filter(Boolean) as (MediaItem | ImageItem)[];
+  const ok = rows.filter((r) => !!r.vaultFile || !native);
+  if (!ok.length) throw new Error('These files are only hidden inside the app and keep their phone folder name.');
+  let folder = '';
+  const next = (old: string) => { const parts = old.split('/').filter(Boolean); parts.pop(); parts.push(name.trim()); return parts.join('/'); };
+  const t = (table === 'media' ? db.media : db.images) as unknown as Table<{ key: string; folder: string }, string>;
+  await t.where('key').anyOf(ok.map((r) => r.key)).modify((r) => { r.folder = next(r.folder); folder = r.folder; });
+  for (const r of ok) markVaultState(r.key, true); // written now, or at the next opening of the Vault
+  void flushVaultState();
+  return { renamed: ok.length, skipped: rows.length - ok.length, folder };
+}
+
 /* ---------------- Backup: Export to / Import from a folder the person picks ---------------- */
 
 const mbText = (b: number) => (b >= 1024 * MB ? `${(b / (1024 * MB)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / MB))} MB`);
 
 /** Copies the encrypted folder (files, details, key file; nothing is decrypted) into a folder chosen with Android's folder picker. Returns the message to show ('' when cancelled). */
+/** Names of every encrypted file the app has a row for, in both sections. */
+async function encryptedNames(): Promise<string[]> {
+  const media = await db.media.filter((m) => m.source === 'vault' && isEncFile(m.vaultFile)).toArray();
+  const images = await db.images.filter((i) => !!i.vault && isEncFile(i.vaultFile)).toArray();
+  return [...media, ...images].map((x) => x.vaultFile as string);
+}
+
 export async function exportVaultBackup(): Promise<string> {
   const a = await safeRefresh();
   if (!a.plugin || !a.granted) throw new Error('Turn on Safe storage first (All files access).');
   if (!a.backup) throw new Error('Backup is not part of this app build.');
   if (a.files === 0) throw new Error('There are no encrypted Vault files to back up yet.');
   try { await flushVaultState(); } catch { /* the details written so far are exported */ }
+  const names = await encryptedNames(); // taken before the copy starts
   const r = await withProgress('Writing the backup', a.files, () => B.safeExport());
   if (r.cancelled) return '';
+  if (r.ok) noteBackup(names);
   if (r.ok) return `Backup saved in "${r.where}/${r.folder}": ${r.copied} encrypted file(s), ${mbText(r.bytes || 0)}. It opens only with your PIN (the one you have now). Keep a second copy somewhere else too, for example on a computer. Playback positions, history, bookmarks and notes are in it as they were at the last save. Older plain Vault files are not in it.`;
   return `The backup is NOT complete: ${r.failed} file(s) could not be copied to "${r.where}/${r.folder}". Check the free space there, delete that folder and try another place.`;
 }

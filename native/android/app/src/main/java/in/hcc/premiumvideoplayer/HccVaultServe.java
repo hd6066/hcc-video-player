@@ -79,13 +79,29 @@ public final class HccVaultServe {
         }
     }
 
-    /** A small JPEG of an encrypted photo (the decrypted picture is only held in memory while it is shrunk). */
+    /** A scene from an encrypted video. HccVaultFrame is optional and found by name: a build without it answers "not found". */
+    private static WebResourceResponse frame(File f) {
+        try {
+            Class<?> c = Class.forName("in.hcc.premiumvideoplayer.HccVaultFrame");
+            byte[] jpeg = (byte[]) c.getMethod("jpeg", File.class).invoke(null, f);
+            if (jpeg == null) return null;
+            Map<String, String> h = new HashMap<String, String>();
+            h.put("Cache-Control", "no-store");
+            h.put("Access-Control-Allow-Origin", "*");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(jpeg));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** A small JPEG of an encrypted photo (the decrypted picture is only held in memory while it is shrunk), or a scene of an encrypted video. */
     public static WebResourceResponse thumb(Context ctx, String fn) {
         try {
             if (!HccVaultCrypto.validName(fn) || !HccVaultCrypto.isEnc(fn)) return null;
             File f = HccVaultCrypto.fileFor(fn);
             if (!f.isFile()) return null;
             HccVaultCrypto.Info info = HccVaultCrypto.readInfo(f);
+            if (info.kind == 0) return HccVaultCrypto.keyFor(info.kid) == null ? null : frame(f); // never while the Vault is locked
             if (info.kind != 2) return null;
             byte[] data = HccVaultCrypto.readPlain(f, 64L * 1024L * 1024L);
             BitmapFactory.Options o = new BitmapFactory.Options();

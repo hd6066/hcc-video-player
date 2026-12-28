@@ -253,7 +253,7 @@ function RenameImage({ open, onClose, item, onDone }: { open: boolean; onClose: 
 }
 
 /** Full-screen photo viewer: swipe or arrows for next/previous, double-tap to zoom, info, favorite, open with, trash. */
-function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; start: number; onClose: () => void; vault?: boolean }) {
+export function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; start: number; onClose: () => void; vault?: boolean }) {
   const [i, setI] = useState(start);
   const [zoom, setZoom] = useState(1);
   const [rot, setRot] = useState(0);

@@ -9,6 +9,8 @@ import { player } from '../engine/player';
 import { playNative, shouldUseNative } from '../lib/nativePlay';
 import { nav, useKept } from '../lib/router';
 import { requestThumb } from '../lib/mediastore';
+import { Capacitor } from '@capacitor/core';
+import { isEncFile, vaultThumbUrl } from '../lib/vault';
 
 export async function openMedia(m: MediaItem, queue: string[]) {
   if (await shouldUseNative(m) && (await playNative(m, queue))) return; // MKV/TS/FLV on Android: native Media3 screen
@@ -33,6 +35,15 @@ function saveThumbLater(key: string, blob: Blob) {
     try { await db.transaction('rw', db.media, async () => { for (const [k, t] of batch) await db.media.update(k, { thumb: t }); }); } catch { /* removed meanwhile */ }
   }, 1200);
 }
+/* Encrypted Vault videos: at most two Android scenes are asked for at a time, so a long folder does not hold up playback.
+ * Returns a function that drops the job while it is still waiting. */
+let encBusy = 0;
+const encQueue: (() => void)[] = [];
+function takeTurn(job: () => Promise<void>): () => void {
+  const run = () => { encBusy++; void job().finally(() => { encBusy--; encQueue.shift()?.(); }); };
+  if (encBusy < 2) run(); else encQueue.push(run);
+  return () => { const i = encQueue.indexOf(run); if (i >= 0) encQueue.splice(i, 1); };
+}
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export function Thumb({ m, className = '', bare = false }: { m: MediaItem; className?: string; bare?: boolean }) {
@@ -42,6 +53,31 @@ export function Thumb({ m, className = '', bare = false }: { m: MediaItem; class
   const [live, setLive] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const [nativeImg, setNativeImg] = useState<'try' | 'bad'>('try');
   const nativeId = m.source === 'mediastore' && m.kind === 'video' ? m.key.split(':')[2] : '';
+  /* Encrypted videos: the scene is kept in memory only and never written to the app database. Android makes it from the decrypted
+   * bytes; if it cannot, an older stored picture is shown, else the web engine takes a scene (also memory only). */
+  const encFile = m.source === 'vault' && m.kind === 'video' && isEncFile(m.vaultFile) ? m.vaultFile! : '';
+  const [mem, setMem] = useState<{ key: string; url: string }>();
+  const [encBad, setEncBad] = useState('');
+  const memUrl = mem && mem.key === m.key ? mem.url : '';
+  const askAndroid = !!encFile && Capacitor.isNativePlatform() && encBad !== m.key;
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => () => { if (mem) URL.revokeObjectURL(mem.url); }, [mem]);
+  useEffect(() => {
+    if (!visible || !askAndroid || memUrl) return;
+    const key = m.key;
+    return takeTurn(async () => {
+      try {
+        const res = await fetch(vaultThumbUrl(encFile));
+        const b = res.ok ? await res.blob() : null;
+        if (!b?.size || !b.type.startsWith('image/')) throw new Error('no picture');
+        if (!alive.current) return;
+        setMem({ key, url: URL.createObjectURL(b) });
+        // remove a readable copy an older version may have saved (rows without one are left untouched)
+        await db.media.where('key').equals(key).modify((x) => { if (!x.thumb) return false; delete x.thumb; return true; });
+      } catch { if (alive.current) setEncBad(key); }
+    });
+  }, [visible, askAndroid, memUrl, encFile, m.key]);
   useEffect(() => {
     const el = ref.current; if (!el) return;
     const io = new IntersectionObserver((e) => setVisible(e[0].isIntersecting), { rootMargin: '120px' });
@@ -49,8 +85,8 @@ export function Thumb({ m, className = '', bare = false }: { m: MediaItem; class
     return () => io.disconnect();
   }, []);
   // device videos always use the sharp native picture; an old small stored picture is only the fallback if that fails
-  useEffect(() => { if (visible && m.thumb && (!nativeId || nativeImg === 'bad')) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb, nativeId, nativeImg]);
-  const canPreview = visible && !m.thumb && m.kind === 'video' && !!m.url && (m.source === 'mediastore' || m.source === 'vault') && live !== 'failed' && (!nativeId || nativeImg === 'bad');
+  useEffect(() => { if (visible && m.thumb && !askAndroid && (!nativeId || nativeImg === 'bad')) setSrc(thumbUrl(m.key, m.thumb)); }, [visible, m.key, m.thumb, nativeId, nativeImg, askAndroid]);
+  const canPreview = visible && !m.thumb && !askAndroid && !memUrl && m.kind === 'video' && !!m.url && (m.source === 'mediastore' || m.source === 'vault') && live !== 'failed' && (!nativeId || nativeImg === 'bad');
   useEffect(() => {
     if (!canPreview) return;
     let cancelled = false, counted = false;
@@ -68,7 +104,11 @@ export function Thumb({ m, className = '', bare = false }: { m: MediaItem; class
           const w = 420, h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
           const c = document.createElement('canvas'); c.width = w; c.height = h;
           c.getContext('2d')?.drawImage(v, 0, 0, w, h);
-          c.toBlob((b) => { if (b) saveThumbLater(m.key, b); }, 'image/jpeg', 0.85);
+          c.toBlob((b) => {
+            if (!b) return;
+            if (!encFile) saveThumbLater(m.key, b);
+            else if (alive.current) setMem({ key: m.key, url: URL.createObjectURL(b) });
+          }, 'image/jpeg', 0.85);
         } catch { /* canvas not readable: the card still shows the scene below */ }
         if (!cancelled) setLive('ready');
         give('ready');
@@ -86,7 +126,7 @@ export function Thumb({ m, className = '', bare = false }: { m: MediaItem; class
   }, [canPreview, m.key]);
   return (
     <div ref={ref} className={`relative overflow-hidden bg-surface2 ${className}`}>
-      {src ? <img src={src} alt="" className="h-full w-full object-cover" draggable={false} />
+      {memUrl || src ? <img src={memUrl || src} alt="" className="h-full w-full object-cover" draggable={false} />
         : nativeId && nativeImg === 'try' ? <img src={`/_hcc_thumb_/${nativeId}`} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} onError={() => setNativeImg('bad')} />
         : live === 'ready' && !src ? <div className="h-full w-full bg-surface2" />
         : <div className="flex h-full w-full items-center justify-center text-muted">{m.kind === 'audio' ? <Music size={26} /> : <Film size={26} className={live === 'loading' ? 'animate-pulse' : ''} />}</div>}

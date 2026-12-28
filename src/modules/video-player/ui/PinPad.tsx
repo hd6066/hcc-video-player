@@ -57,11 +57,13 @@ export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' 
   };
 
   return (
-    <div className="flex flex-col items-center gap-5 py-8">
+    <div className="pinpad flex flex-col items-center gap-5 py-8">
+      <div className="pinpad-head flex flex-col items-center gap-5">
       <div className="rounded-full bg-primary/20 p-4 text-secondary"><Lock size={28} /></div>
       <div className="text-base font-semibold">{title ?? (m === 'verify' ? 'Enter PIN' : first ? 'Confirm PIN' : 'Create a PIN')}</div>
       <div className="flex h-4 gap-3">{Array.from({ length: Math.max(len, pin.length) }).map((_, i) => <span key={i} className={`h-3 w-3 rounded-full ${i < pin.length ? 'bg-secondary' : 'bg-surface2'}`} />)}</div>
-      <div className="h-4 text-xs text-red-400">{wait > 0 ? `Locked for ${wait}s after wrong PINs` : msg}</div>
+      <div className="min-h-4 text-center text-xs text-red-400">{wait > 0 ? `Locked for ${wait}s after wrong PINs` : msg}</div>
+      </div>
       <div className="grid grid-cols-3 gap-3">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} onClick={() => press(d)} className="h-14 w-14 rounded-full bg-surface text-xl active:bg-primary">{d}</button>)}
         <button aria-label="Delete" onClick={() => setP(pin.slice(0, -1))} className="flex h-14 w-14 items-center justify-center rounded-full bg-surface"><Delete size={20} /></button>

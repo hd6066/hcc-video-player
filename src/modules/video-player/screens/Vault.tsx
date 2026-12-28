@@ -1,14 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Archive, Check, ChevronRight, Film, Folder, FolderPlus, History as HistoryIcon, Image as ImageIcon, KeyRound, LayoutGrid, List as ListIcon, Lock, Music, Play, Plus, Settings as SettingsIcon, Shield, ShieldCheck, TriangleAlert, Unlock } from 'lucide-react';
+import { Archive, Check, ChevronRight, Film, Folder, FolderPlus, History as HistoryIcon, Image as ImageIcon, KeyRound, LayoutGrid, List as ListIcon, Lock, Music, Pencil, Play, Plus, Search, Settings as SettingsIcon, Shield, ShieldCheck, TriangleAlert, Unlock } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
+import { closeVaultPlayback } from '../engine/player';
+import { VaultSearch } from './VaultSearch';
+import { Thumb } from '../ui/MediaViews';
 import { importPicked, pickFiles } from '../lib/files';
-import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, flushVaultState, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
-import { S, V, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
+import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, flushVaultState, folderNameProblem, renameVaultFolder, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
+import { S, V, isEncFile, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { hasPin, hasPin2, lockPrivate, removePin2, setPin, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
 import { nav, q, useRoute } from '../lib/router';
+import { backupDay, backupStatus, clearSnooze, snoozeBackup } from '../lib/vaultReminder';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { patchSettings, useSettings } from '../settings';
@@ -18,6 +22,7 @@ import type { ImageItem, MediaItem } from '../types';
  *   /private                 dashboard: status, one Add button, 2-column cards
  *   /private?t=video|audio|photo   folders of one kind (open, take out)
  *   /private?t=history       Vault playback history
+ *   /private?t=search        one search over the files, notes and bookmarks of the open section
  *   /private?t=settings      every setting, check and explanation, kept off the dashboard */
 
 type VTab = 'video' | 'audio' | 'photo';
@@ -87,7 +92,8 @@ export function Private() {
   const onAdd = () => setAdd('choose');
   const view = t === 'settings' ? <SettingsView c={c} />
     : t === 'history' ? <HistoryView c={c} />
-    : t === 'video' || t === 'audio' || t === 'photo' ? <FolderView c={c} tab={t} onAdd={onAdd} />
+    : t === 'video' || t === 'audio' || t === 'photo' ? <FolderView key={t} c={c} tab={t} onAdd={onAdd} />
+    : t === 'search' && c.section ? <VaultSearch section={c.section} items={c.items} photos={c.photos} />
     : <Dashboard c={c} onAdd={onAdd} />;
   return <>{view}<AddFlow c={c} mode={add} setMode={setAdd} /></>;
 }
@@ -121,9 +127,12 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
   if (encrypted && !keyOpen) att.push({ key: 'key', text: 'The encrypted key of this section is closed. Tap and type your PIN once more so new files can be encrypted.', go: () => void act.openKey() });
   if (encrypted && keyOpen && plain > 0) att.push({ key: 'plain', text: `${plain} older file(s) are not encrypted and would be lost on uninstall. Tap to encrypt them.`, go: () => void act.encryptOlder() });
   const backupReady = safe.plugin && safe.granted && safe.backup;
+  const enc = encNames(items, photos);
+  const bk = backupStatus(section, enc);
+  const [, setSnoozed] = useState(0);
   const thumbs = photos.filter((p) => p.thumb).slice(0, 3);
   return (
-    <Screen title="Vault" noBack actions={<button className="chip" onClick={() => lockPrivate()}><Lock size={14} />Lock</button>}>
+    <Screen title="Vault" noBack actions={<div className="flex items-center gap-2"><button className="chip" onClick={() => nav('/private?t=search')}><Search size={14} />Search</button><button className="chip" onClick={() => { closeVaultPlayback(); lockPrivate(); }}><Lock size={14} />Lock</button></div>}>
       <div className="relative mb-3 overflow-hidden rounded-3xl p-4 ring-1 ring-white/10" style={{ background: 'linear-gradient(135deg, rgb(7 143 112 / .55) 0%, rgb(16 40 36) 55%, rgb(28 30 35) 100%)' }}>
         <div className="flex items-center gap-3">
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-black/30 text-secondary ring-1 ring-white/10">{encrypted && plain === 0 ? <ShieldCheck size={26} /> : <Shield size={26} />}</span>
@@ -134,6 +143,18 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
         </div>
       </div>
       {att.map((a) => <button key={a.key} disabled={busy} className="mb-2 flex w-full items-start gap-2 rounded-2xl bg-amber-500/15 p-3 text-left text-xs text-amber-100 disabled:opacity-50" onClick={a.go}><TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-300" /><span>{a.text}</span></button>)}
+      {backupReady && bk.due && (
+        <div role="region" aria-label="Backup reminder" className="mb-3 rounded-3xl bg-surface p-3.5 shadow-lg shadow-black/30 ring-1 ring-secondary/40">
+          <div className="flex items-start gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-primary/25 text-secondary"><Archive size={20} /></span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">Back up your Vault</div>
+              <div className="text-xs text-muted">{bk.at ? `${pl(bk.missing, 'file')} added since the last backup (${backupDay(bk.at)}).` : `${pl(bk.missing, 'file')} with no backup recorded.`} If this phone is lost or broken, anything not backed up goes with it.</div>
+            </div>
+          </div>
+          <div className="mt-2 flex justify-end gap-2"><button className="chip" onClick={() => { snoozeBackup(section); setSnoozed((n) => n + 1); }}>Later</button><button className="chip chip-on" onClick={() => setBackup(true)}>Back up now</button></div>
+        </div>
+      )}
       <button className="mb-3 flex w-full items-center gap-3 rounded-3xl bg-gradient-to-r from-primary to-emerald-700 p-3.5 text-left shadow-lg shadow-black/30 transition active:scale-[.98]" onClick={onAdd}>
         <span className="grid h-10 w-10 place-items-center rounded-2xl bg-black/25"><Plus size={22} /></span>
         <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Add to Vault</span><span className="block text-xs text-white/75">Folders, phone files or the file picker</span></span>
@@ -146,7 +167,7 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
           {thumbs.length > 0 && <span className="mt-2 flex gap-1.5">{thumbs.map((p) => <img key={p.key} src={p.thumb} alt="" className="h-9 w-9 rounded-lg bg-surface2 object-cover" />)}</span>}
         </Tile>
         <Tile icon={<HistoryIcon />} title="History" big={hist.length} sub={hist.length ? 'Recently played here' : 'Empty'} onClick={() => nav('/private?t=history')} />
-        <Tile icon={<Archive />} title="Backup" sub={backupReady ? 'Export or import a copy' : safe.plugin ? 'Needs Safe storage' : 'Not in this build'} dim={!backupReady} onClick={() => setBackup(true)} />
+        <Tile icon={<Archive />} title="Backup" sub={backupReady ? (enc.length === 0 ? 'Export or import a copy' : bk.missing ? `${pl(bk.missing, 'file')} not backed up` : `Backed up ${backupDay(bk.at)}`) : safe.plugin && safe.backup ? 'Needs Safe storage' : 'Not in this build'} dim={!backupReady} onClick={() => setBackup(true)} />
         <Tile icon={<SettingsIcon />} title="Settings" sub="PIN, encryption, storage" onClick={() => nav('/private?t=settings')} />
       </div>
       <BackupSheet c={c} open={backup} onClose={() => setBackup(false)} />
@@ -154,9 +175,13 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
   );
 }
 
+const encNames = (items: MediaItem[], photos: ImageItem[]) => [...items, ...photos].map((x) => x.vaultFile).filter((f): f is string => isEncFile(f));
+
 /** Export / Import of the encrypted Vault (the copy keeps working with your PIN; nothing is decrypted). */
 function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () => void }) {
-  const { safe, busy, setBusy } = c;
+  const { safe, busy, setBusy, items, photos, section } = c;
+  const enc = encNames(items, photos);
+  const bk = backupStatus(section, enc);
   return (
     <Sheet open={open} onClose={onClose} title="Backup">
       {!safe.plugin ? <p className="text-sm text-muted">Backup needs the encrypted Safe storage, which is not part of this app build.</p>
@@ -167,6 +192,7 @@ function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () 
         : !safe.backup ? <p className="text-sm text-muted">Backup is not part of this app build. Everything else in the Vault works.</p>
         : (<>
           <p className="mb-2 text-xs text-muted">The backup is a folder with your encrypted files and their key file. It opens only with your PIN. Playback positions, history, bookmarks and notes are included as of their last save. Older plain files are not.</p>
+          {enc.length > 0 && <p className="mb-2 text-xs font-medium text-secondary">{bk.at ? `Last backup from this app: ${new Date(bk.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. ${bk.missing ? `${pl(bk.missing, 'file')} not in it.` : 'All files of this section are in it.'}` : 'No backup recorded in this app yet.'}</p>}
           <div className="card divide-y divide-white/5 overflow-hidden">
             <Row icon={<Archive />} title="Export backup to a folder" sub="Copies the encrypted files and their key file into a folder you pick, for example on an SD card, a USB drive or a cloud-synced folder." onClick={async () => {
               if (busy) return;
@@ -181,7 +207,7 @@ function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () 
                 const r = await importVaultBackup();
                 if (r.cancelled) { /* nothing picked */ }
                 else if (!r.ok) toast(r.message, 14000);
-                else if (r.keysInstalled) { toast(`${r.message} The Vault locks now. Tap "Restore your earlier Vault" and type the PIN you had when you made the backup.`, 15000); onClose(); lockPrivate(); }
+                else if (r.keysInstalled) { toast(`${r.message} The Vault locks now. Tap "Restore your earlier Vault" and type the PIN you had when you made the backup.`, 15000); onClose(); closeVaultPlayback(); lockPrivate(); }
                 else {
                   const res = await restoreFromSafe();
                   toast(`${r.message}${res.restored ? ` ${res.restored} file(s) are in your Vault now.` : ''}${res.closed ? ` ${res.closed} belong to a section whose key is closed (open it with its PIN).` : ''}`, 12000);
@@ -200,28 +226,47 @@ function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () 
 function FolderView({ c, tab, onAdd }: { c: Ctx; tab: VTab; onAdd: () => void }) {
   const { items, photos, section } = c;
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [by, setBy] = useState<'name' | 'size' | 'count'>('name');
+  const [ren, setRen] = useState<{ folder: string; keys: string[] } | null>(null);
+  const [newName, setNewName] = useState('');
   const cur = tab === 'photo' ? [] : items.filter((m) => m.kind === tab);
-  const folders = group(cur);
-  const albums = group(photos);
+  const ordered = <T extends { size?: number }>(l: [string, T[]][]) => by === 'name' ? l : [...l].sort((a, b) => (by === 'size' ? sizeOf(b[1]) - sizeOf(a[1]) : b[1].length - a[1].length));
+  const folders = ordered(group(cur));
+  const albums = ordered(group(photos));
   const label = tab === 'video' ? 'Videos' : tab === 'audio' ? 'Audio' : 'Photos';
   const outFolder = async (f: string, l: MediaItem[]) => { toast(`"${lastSeg(f)}": ${await takeMediaOut(l.map((m) => m.key))}`, 7000); };
   const outAlbum = async (f: string, l: ImageItem[]) => { toast(`"${lastSeg(f)}": ${await takeImagesOut(l.map((i) => i.key))}`, 7000); };
   const n = tab === 'photo' ? photos.length : cur.length;
-  const toggle = <div className="mb-3 flex justify-end gap-1"><button aria-label="Grid view" className={`rounded-lg p-2 ${view === 'grid' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('grid')}><LayoutGrid size={16} /></button><button aria-label="List view" className={`rounded-lg p-2 ${view === 'list' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('list')}><ListIcon size={16} /></button></div>;
-  const card = (key: string, thumb: string | undefined, name: string, subtitle: string, open: () => void, out: () => void) => view === 'grid' ? (
+  const startRename = (folder: string, keys: string[]) => { setRen({ folder, keys }); setNewName(lastSeg(folder)); };
+  const taken = ren ? (tab === 'photo' ? albums : folders).some(([f]) => f !== ren.folder && lastSeg(f).toLowerCase() === newName.trim().toLowerCase() && f.split('/').slice(0, -1).join('/') === ren.folder.split('/').slice(0, -1).join('/')) : false;
+  const problem = ren ? folderNameProblem(newName) : '';
+  const doRename = async () => {
+    if (!ren || problem || newName.trim() === lastSeg(ren.folder)) { if (!problem) setRen(null); return; }
+    try {
+      const r = await renameVaultFolder(tab === 'photo' ? 'images' : 'media', ren.keys, newName);
+      toast(`Folder renamed to "${lastSeg(r.folder)}".${r.skipped ? ` ${r.skipped} file(s) that are only hidden inside the app keep the old name.` : ''}`, 6000);
+      setRen(null);
+    } catch (e) { toast((e as Error).message, 6000); }
+  };
+  const toggle = <div className="mb-3 flex items-center justify-between gap-2"><div className="flex items-center gap-1.5">{([['name', 'Name'], ['size', 'Size'], ['count', 'Files']] as const).map(([v, l]) => <button key={v} className={`chip ${by === v ? 'chip-on' : ''}`} aria-pressed={by === v} onClick={() => setBy(v)}>{l}</button>)}</div><div className="flex gap-1"><button aria-label="Grid view" className={`rounded-lg p-2 ${view === 'grid' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('grid')}><LayoutGrid size={16} /></button><button aria-label="List view" className={`rounded-lg p-2 ${view === 'list' ? 'bg-primary text-white' : 'bg-surface'}`} onClick={() => setView('list')}><ListIcon size={16} /></button></div></div>;
+  /* pic: a picture URL (photo albums), the folder's first video (its scene becomes the folder picture) or nothing (audio) */
+  const card = (key: string, pic: string | MediaItem | undefined, name: string, subtitle: string, open: () => void, out: () => void, rename: () => void) => view === 'grid' ? (
     <div key={key} className="flex flex-col rounded-3xl bg-surface p-3 shadow-lg shadow-black/30 ring-1 ring-white/5">
       <button className="min-w-0 text-left" onClick={open}>
-        {thumb ? <img src={thumb} alt="" className="h-20 w-full rounded-2xl bg-surface2 object-cover" /> : <span className="grid h-20 w-full place-items-center rounded-2xl bg-gradient-to-br from-primary/30 to-primary/5 text-secondary"><Folder size={28} /></span>}
+        {typeof pic === 'object' ? <span className="relative block"><Thumb key={pic.key} m={pic} bare className="h-20 w-full rounded-2xl" /><span className="absolute right-1.5 top-1.5 rounded-lg bg-black/60 p-1 text-secondary"><Folder size={13} /></span></span>
+          : pic ? <img src={pic} alt="" className="h-20 w-full rounded-2xl bg-surface2 object-cover" /> : <span className="grid h-20 w-full place-items-center rounded-2xl bg-gradient-to-br from-primary/30 to-primary/5 text-secondary"><Folder size={28} /></span>}
         <span className="mt-2 block truncate text-sm font-medium">{name}</span><span className="block truncate text-xs text-muted">{subtitle}</span>
       </button>
-      <button aria-label={`Move ${name} out of the Vault`} className="chip mt-2 self-start" onClick={out}><Unlock size={13} />Out</button>
+      <div className="mt-2 flex flex-wrap gap-1.5"><button aria-label={`Rename folder ${name}`} className="chip" onClick={rename}><Pencil size={13} />Rename</button><button aria-label={`Move ${name} out of the Vault`} className="chip" onClick={out}><Unlock size={13} />Out</button></div>
     </div>
   ) : (
     <div key={key} className="flex items-center gap-3 rounded-2xl bg-surface p-3">
       <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={open}>
-        {thumb ? <img src={thumb} alt="" className="h-11 w-11 shrink-0 rounded-xl bg-surface2 object-cover" /> : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/20 text-secondary"><Folder size={22} /></span>}
+        {typeof pic === 'object' ? <Thumb key={pic.key} m={pic} bare className="h-11 w-11 shrink-0 rounded-xl" />
+          : pic ? <img src={pic} alt="" className="h-11 w-11 shrink-0 rounded-xl bg-surface2 object-cover" /> : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/20 text-secondary"><Folder size={22} /></span>}
         <span className="min-w-0"><span className="block truncate text-sm font-medium">{name}</span><span className="block text-xs text-muted">{subtitle}</span></span>
       </button>
+      <button aria-label={`Rename folder ${name}`} className="chip !px-2" onClick={rename}><Pencil size={13} /></button>
       <button aria-label={`Move ${name} out of the Vault`} className="chip" onClick={out}><Unlock size={13} />Out</button>
     </div>
   );
@@ -229,12 +274,19 @@ function FolderView({ c, tab, onAdd }: { c: Ctx; tab: VTab; onAdd: () => void })
     <Screen title={label} actions={<button className="chip" onClick={onAdd}><Plus size={14} />Add</button>}>
       {n > 0 && <button className="btn btn-primary mb-3 w-full" onClick={() => nav(tab === 'photo' ? '/images?vault=1' : `/${tab === 'audio' ? 'audio' : 'videos'}?vault=1`)}>{tab === 'photo' ? <ImageIcon size={16} /> : <Play size={16} />}{tab === 'photo' ? `Open Vault photos (${n})` : `Open all Vault ${tab === 'audio' ? 'audio' : 'videos'} (${n}): search, sort, group`}</button>}
       {tab !== 'photo' ? (folders.length === 0 ? <Empty icon={<Lock size={44} />} text={`No ${tab} folders in the Vault yet. Tap "Add".`} /> : <>{toggle}<div className={view === 'grid' ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-2'}>
-        {folders.map(([f, l]) => card(f, undefined, lastSeg(f), `${pl(l.length, 'file')} · ${fmtSize(sizeOf(l))}`, () => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1&f=${q(f)}`), () => { if (confirm(`Move "${lastSeg(f)}" (${l.length} files) out of the Vault? It will show in the library again.`)) void outFolder(f, l); }))}
+        {folders.map(([f, l]) => card(f, tab === 'video' ? l[0] : undefined, lastSeg(f), `${pl(l.length, 'file')} · ${fmtSize(sizeOf(l))}`, () => nav(`/${tab === 'audio' ? 'audio' : 'videos'}?vault=1&f=${q(f)}`), () => { if (confirm(`Move "${lastSeg(f)}" (${l.length} files) out of the Vault? It will show in the library again.`)) void outFolder(f, l); }, () => startRename(f, l.map((m) => m.key))))}
       </div></>)
         : (albums.length === 0 ? <Empty icon={<Lock size={44} />} text='No photo albums in the Vault yet. Tap "Add".' /> : <>{toggle}<div className={view === 'grid' ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-2'}>
-          {albums.map(([f, l]) => card(f, l[0].thumb, lastSeg(f), pl(l.length, 'photo'), () => nav('/images?vault=1'), () => { if (confirm(`Move "${lastSeg(f)}" (${l.length} photos) out of the Vault?`)) void outAlbum(f, l); }))}
+          {albums.map(([f, l]) => card(f, l[0].thumb, lastSeg(f), pl(l.length, 'photo'), () => nav('/images?vault=1'), () => { if (confirm(`Move "${lastSeg(f)}" (${l.length} photos) out of the Vault?`)) void outAlbum(f, l); }, () => startRename(f, l.map((i) => i.key))))}
         </div></>)}
       {section === 2 && <p className="mt-4 text-center text-[11px] text-muted">You are in the second section: only its own files show here.</p>}
+      <Sheet open={!!ren} onClose={() => setRen(null)} title="Rename folder">
+        <input aria-label="New folder name" autoFocus className="w-full rounded-2xl bg-surface2 px-3 py-3 text-sm outline-none" value={newName} maxLength={60} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void doRename(); }} />
+        {problem && <p className="mt-2 text-xs text-amber-200">{problem}</p>}
+        {!problem && taken && <p className="mt-2 text-xs text-amber-200">A folder with this name already exists here: the two will be shown as one.</p>}
+        <p className="mt-2 text-xs text-muted">Only the name inside the Vault changes, for the {tab === 'photo' ? 'photos' : tab === 'audio' ? 'audio files' : 'videos'} of this folder. If you later move them out, they go to a folder with the new name, or to "HCC Restored" when Android does not allow that name.</p>
+        <button className="btn btn-primary mt-3 w-full" disabled={!!problem} onClick={() => void doRename()}>Save name</button>
+      </Sheet>
     </Screen>
   );
 }
@@ -298,6 +350,12 @@ function SettingsView({ c }: { c: Ctx }) {
         {realOk ? <ToggleRow title="Also remove from Gallery" sub="Recommended. Files are copied into this app's private storage and Android asks once to delete the originals, so no other app can see them. Off = only hidden inside this app." checked={cfg.security.vaultHide} onChange={(v) => patchSettings({ security: { vaultHide: v } })} />
           : <Row title="Real removal from the Gallery is not active" sub={vaultWhyNot() || 'Needs the Android app on Android 11 or newer.'} />}
       </Section>
+      {safe.plugin && safe.backup && <Section title="Backup reminder">
+        <div className="p-4">
+          <div className="flex gap-1.5">{([[0, 'Off'], [7, '7 days'], [30, '30 days']] as const).map(([d, l]) => <button key={d} className={`chip ${cfg.security.backupRemindDays === d ? 'chip-on' : ''}`} aria-pressed={cfg.security.backupRemindDays === d} onClick={() => { patchSettings({ security: { backupRemindDays: d } }); clearSnooze(); }}>{l}</button>)}</div>
+          <p className="mt-2 text-xs leading-relaxed text-muted">If Vault files have no backup and the last one is older than this (or there is none), a card appears on the Vault home. It is not a phone notification, so nothing about the Vault shows outside the app.</p>
+        </div>
+      </Section>}
       <Section title="Checks">
         <Row icon={<Shield />} title="Storage check" sub={realOk ? 'Real removal from the Gallery is ready. Tap to see details and the last moves.' : 'Real removal is NOT active. Tap to see why.'} disabled={busy} onClick={async () => {
           const st = await vaultStatus(); await vaultNativeAvailable();

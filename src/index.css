@@ -31,5 +31,10 @@ input[type='range'] { accent-color: rgb(var(--c-secondary)); }
 .glass { background: rgb(var(--c-bg) / .78); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
 .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
 .skeleton { background: linear-gradient(100deg, rgb(var(--c-surface)) 30%, rgb(var(--c-surface2)) 50%, rgb(var(--c-surface)) 70%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+/* PIN pad on a short, wide screen (phone held sideways): title on the left, keys on the right, so OK is never off screen */
+@media (max-height: 560px) and (min-width: 560px) {
+  .pinpad { flex-direction: row; justify-content: center; gap: 2.5rem; padding-top: 0.25rem; padding-bottom: 0.25rem; }
+  .pinpad-head { max-width: 16rem; text-align: center; }
+}
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 

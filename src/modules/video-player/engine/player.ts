@@ -588,6 +588,8 @@ class Player {
 }
 
 export const player = new Player();
+/** A file of the Vault must not keep playing (mini player, lock-screen controls) once the Vault has been left or locked by hand. */
+export function closeVaultPlayback(): void { if (player.state.key && player.state.item?.private) player.close(); }
 export const usePlayer = () => useSyncExternalStore(player.subscribe, player.getState);
 export const useClock = () => useSyncExternalStore(player.subscribeClock, player.getClock);
 

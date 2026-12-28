@@ -507,3 +507,40 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Tested (web, mocked native plugins, 23 new checks in a dev-server test): restore brings back position, plays, bookmarks (kind, text), notes (timed and general), per-video settings, intro skip, watch time, play count; the first change writes nothing immediately; flush writes position, 3 bookmarks, 3 notes, 3 plays and keeps name, folder, favourite; no URLs or list keys in the details; rename keeps the details; leaving the Vault writes first and locks second; changes while locked wait and are written when the Vault opens; 300 bookmarks of 1 KB are trimmed under 40 KB and keep the position; wipe the whole app database, open the Vault, everything is back, a second restore pass makes no duplicates. All P90 to P93 tests pass unchanged (vault3 to vault12, self test, tsc, build).
 - NOT tested on a phone: any of it. Known limits: "Clear resume positions" (clear all) does not rewrite the details, so an old position can come back after a reinstall; if the app is uninstalled within about 30 s of the last change while the key is closed, that change is not in the file; the native player's position is saved when it closes, so it reaches the file at the next Vault opening.
 - Not done on purpose: auto-lock delay and a PIN-length nudge. A delay would loosen the immediate lock and cannot be tested without a phone; the 6 to 8 digit advice stays in the Vault settings text.
+
+### Patch 95: Search in the Vault, folder rename and sort, two privacy fixes
+- Asked for: "Next" after P94 (the proposed next step: search and sort inside the Vault, folder rename). Search, sort and grouping already existed in the full Vault lists (`/videos?vault=1`, `/audio?vault=1`); what was missing is added here.
+- New screen `screens/VaultSearch.tsx` (`/private?t=search`, Search button on the Vault home): one box over the videos, audio and photos of the open section (name and folder words, any order) and over the text of their notes and bookmarks (tap: play from that time). Chips All / Videos / Audio / Photos; sort Name / Newest / Biggest / Longest; at most 100 rows per group (the count says so). The typed words are not stored on the phone. The other password section is never searched.
+- Folder cards: "Rename" button (name only; `/ \ : * ? " < > |`, "." and ".." refused; a same-name folder is shown as one, with a warning). Nothing moves on the phone; the new folder name goes into the encrypted details, so it survives a reinstall. Files that are only hidden inside the app keep their phone folder name. "Out" creates the folder with the new name, or uses "HCC Restored" when Android refuses it. Sort chips Name / Size / Files.
+- Rename / favourite changes are now also kept in the "not yet written" list, so locking within 1.5 s cannot lose them (photos included).
+- Privacy fix (bug since the Vault and mini player exist): a Vault video kept playing in the mini player after the Vault was left or locked, and could be opened full screen from there without the PIN. It now stops when you leave the Vault for another screen or tap Lock. The player's own sub-screens (Info, Queue, Gesture settings) keep it.
+- Privacy fix: after a crash or a killed app, the "Resume" offer could open a Vault video without the PIN. Vault files are no longer offered.
+- Fixed from P93: the Backup card said "Needs Safe storage" when the backup part was missing from the build; it now says "Not in this build".
+- No native (Java) change.
+- Tested (web, mocked native plugins): 34 new checks (search by name, folder words, note, bookmark; section isolation; back keeps the words; chips, photo viewer; rename validation, row and encrypted details, photos, rename then immediate leave; mini player closed by leaving and by Lock; no Resume offer for a Vault file, still offered for an ordinary one). All P90 to P94 tests pass; `tsc` clean; build ok; screenshots at 412x840.
+- NOT tested on a phone. Still open: a Vault video that is playing full screen when the app goes to the background is not closed (the key is wiped; behaviour unchanged). The native Android player was not changed.
+
+### Patch 96: Pictures for encrypted Vault videos, PIN cover after background
+- Asked for: "Next" after P95.
+- Correction to an earlier statement: encrypted videos were not all plain cards. The web engine already took a scene from formats it can decode (MP4 etc.) and saved it **unencrypted** in the app database. MKV / HEVC had no picture.
+- Android now makes the picture from the decrypted bytes in memory (new `HccVaultFrame.java`, served by `HccVaultServe.thumb`, only while that section's key is open). Nothing is written to the phone. At most two are asked for at a time.
+- Encrypted video pictures are no longer saved in the app database. A copy saved by an older version is deleted the first time Android makes the new picture for that card; if Android cannot, the old one is kept and shown.
+- Vault video folders show the first video's scene; Vault search rows show video pictures.
+- Privacy gap left open in P95 is closed (web player): after the app was in the background, a full-screen Vault file is paused and covered until the PIN of its section is typed (the other section's PIN closes it and opens that section). A mini player is closed. "Close video" closes it.
+- Video info / Queue / Gesture settings opened from a Vault video no longer lock the Vault while that video is loaded.
+- PIN pad fits a sideways (landscape) screen.
+- Behaviour changes: Vault audio and video now pause when the screen goes off; picking a subtitle file from the player asks the PIN again.
+- Native change: `HccVaultServe.java` edited, new `HccVaultFrame.java`. CI drops only the new file if it fails to compile (`vault-video-thumbs: NOT INCLUDED`); the app then uses the web scene, in memory.
+- Tested: Java decrypt-and-read source on the JVM with Android stand-ins (13 checks); compile of the three Vault files against the android-23 API jar (the one newer call stubbed); web with mocked native plugins: 28 new checks; earlier Vault tests rerun with no failures; TypeScript and build clean.
+- NOT tested on a phone. To check there: MKV / HEVC pictures, screen off and back, picture-in-picture with a Vault video. The native Android player screen is not covered by this PIN cover.
+
+### Patch 97: Vault backup reminder
+- Asked for: "Next" after P96 (the proposed next step).
+- Vault home: a "Back up your Vault" card when encrypted files of the open section have no backup and the last complete export is older than the chosen period (or there is none). "Back up now" opens the Backup sheet; "Later" keeps it quiet for one period, per section.
+- Vault settings: Backup reminder Off / 7 days (default) / 30 days.
+- Backup tile shows "N files not backed up" or "Backed up <date>"; the Backup sheet shows the last backup time.
+- Recorded only after an export in which every file was copied: the time and the random names of the encrypted files. Kept in this app's storage, so after a reinstall (or after importing a backup) it starts as "no backup recorded". The app cannot know if the backup folder was later deleted or moved.
+- Counts files only. Playback positions, notes or folder names changed after an export do not bring the card back.
+- It is a card inside the Vault, not a phone notification.
+- No native (Java) change.
+- Tested (web, mocked native plugins): 17 new checks; earlier Vault tests rerun with no failures; TypeScript and build clean. NOT tested on a phone.

@@ -16,14 +16,16 @@ import { PlayerHost } from './ui/PlayerHost';
 import { PlayerScreen } from './ui/PlayerScreen';
 import { MiniBar } from './screens/AudioPlayer';
 import { PinPad } from './ui/PinPad';
+import { VaultCover } from './ui/VaultCover';
 import { Sheet, Toasts } from './ui/ui';
 import { nav, replace, useRoute } from './lib/router';
-import { player, usePlayer } from './engine/player';
+import { player, usePlayer, closeVaultPlayback } from './engine/player';
 import { setBackgroundGate } from './lib/mediastore';
 import { initBackButton } from './lib/backButton';
 import { initOpenWith } from './lib/openWith';
 import { clearThumbCache } from './lib/files';
 import { getSettings, patchSettings } from './settings';
+import { db } from './db';
 import { Capacitor } from '@capacitor/core';
 import { toast } from './lib/toast';
 import { canPlayNative, nativePlayerAvailable, playNative } from './lib/nativePlay';
@@ -147,14 +149,20 @@ export function VideoPlayerApp() {
     // crash recovery: previous session did not exit cleanly while something was playing
     try {
       const s = JSON.parse(localStorage.getItem('hcc.session') ?? 'null');
-      if (s && s.clean === false && s.key) setRecover({ key: s.key, t: s.t ?? 0, queue: s.queue ?? [s.key] });
+      // never offered for a Vault file: resuming it would open it without the PIN
+      if (s && s.clean === false && s.key) void db.media.get(s.key).then((m) => { if (!m?.private) setRecover({ key: s.key, t: s.t ?? 0, queue: s.queue ?? [s.key] }); }).catch(() => undefined);
     } catch { /* ignore */ }
     return () => clearTimeout(t);
   }, []);
 
   // The Vault locks as soon as you leave it (also when only the ?vault=1 part of the address goes away).
   useEffect(() => {
-    if (path !== '/private' && path !== '/play' && !(inVaultView && (path === '/images' || path === '/videos' || path === '/audio'))) lockPrivate();
+    if (path !== '/private' && path !== '/play' && !(inVaultView && (path === '/images' || path === '/videos' || path === '/audio'))) {
+      // the player's own sub-screens keep the current file and the Vault stays open for it; anywhere else a Vault file stops
+      const sub = path.startsWith('/info/') || path === '/queue' || path === '/settings/gestures';
+      if (!sub) closeVaultPlayback();
+      if (!(sub && player.getState().item?.private)) lockPrivate();
+    }
   }, [path, inVaultView]);
 
   // route <-> player mode
@@ -186,6 +194,7 @@ export function VideoPlayerApp() {
           <button className="chip" onClick={() => setRecover(null)}>Dismiss</button>
         </div>
       )}
+      <VaultCover />
       {showNav && <MiniBar />}
       {showNav && (
         <nav className="safe-b glass fixed inset-x-0 bottom-0 z-50 flex border-t border-white/5">
