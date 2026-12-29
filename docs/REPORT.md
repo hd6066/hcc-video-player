@@ -570,3 +570,11 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - Native: new HccSharePlugin.java (CI drops only `share` if it fails to compile; older builds can then share one kind of phone file, up to 50); update file paths gained cache/share.
 - Tested: web with mocked native plugins (32 checks), Java compile check with stand-in classes and a file-name test, earlier Vault tests rerun. NOT tested on a phone: the real share sheet has not run.
 
+
+## Patch 100: Share inside the native (MKV) player, top buttons reachable in portrait
+- **Share button** in the native player's second button row (first place). Pauses the video, then opens Android's share sheet: a phone video is sent as a file, a plain web stream as its link.
+- **No button** for Vault videos, private videos and streams that need sign-in details. The app passes one yes / no mark per queue entry (`shareOk`); the native side also refuses anything that is not a MediaStore or http(s) address.
+- Opening the share sheet does not start picture-in-picture.
+- **Top row:** in portrait the buttons did not all fit (by the sizes in the code) and the last ones would be cut off; the row now scrolls sideways. In landscape it looks as before.
+- Changed: `NativePlayerActivity.java`, `HccMediaStorePlugin.java` (one extra), `lib/share.ts`, `lib/nativePlay.ts`, `lib/mediastore.ts` (type), `screens/SelfTest.tsx`. No new dependencies, no database changes.
+- Tested: type check and web build; share rules in Java (12 cases) and in the web app with a mocked native plugin; the new Java compiled against Android classes with stand-ins for Media3. **Not tested on a phone**, and the full native player could not be compiled here (no Media3 libraries).

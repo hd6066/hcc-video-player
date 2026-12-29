@@ -1,6 +1,7 @@
 package in.hcc.premiumvideoplayer;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
@@ -149,6 +150,7 @@ public class NativePlayerActivity extends Activity {
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setTextSize(14f);
+        name.setMaxWidth(dp(140)); // only matters while the row scrolls; on a wide screen the title takes the free space
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         np.setMargins(dp(8), 0, dp(8), 0);
         bar.addView(name, np);
@@ -207,7 +209,12 @@ public class NativePlayerActivity extends Activity {
 
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
         bp.setMargins(dp(8), dp(8), dp(8), 0);
-        root.addView(bar, bp);
+        // every button stays reachable on a narrow (portrait) screen: the row scrolls instead of cutting them off
+        android.widget.HorizontalScrollView top = new android.widget.HorizontalScrollView(this);
+        top.setFillViewport(true);
+        top.setHorizontalScrollBarEnabled(false);
+        top.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(top, bp);
         buildSecondBar(cp);
         buildSeekRow();
 
@@ -306,6 +313,8 @@ public class NativePlayerActivity extends Activity {
     private TextView loopChip;
     private TextView muteChip;
     private TextView skipBtn;
+    private TextView shareChip;
+    private String shareOk = ""; // one '1' / '0' per queue entry, decided by the app (Vault and private videos are '0')
     private int loopMode = 0;
     private boolean muted = false;
     private boolean hSeek = false;
@@ -341,6 +350,9 @@ public class NativePlayerActivity extends Activity {
         bar2.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        shareChip = chip("Share", v -> shareCurrent());
+        shareChip.setVisibility(View.GONE); // shown by onItemChanged() for videos that may leave the app
+        row.addView(shareChip, cp);
         row.addView(chip("\u25C0 Frame", v -> stepFrame(-1)), cp);
         row.addView(chip("Frame \u25B6", v -> stepFrame(1)), cp);
         loopChip = chip("Loop: off", v -> {
@@ -424,6 +436,57 @@ public class NativePlayerActivity extends Activity {
         long step = Math.max(1L, Math.round(1000f / fps));
         player.seekTo(Math.max(0L, player.getCurrentPosition() + dir * step));
         showHud(dir > 0 ? "Next frame" : "Previous frame");
+    }
+
+    /** "file" for a phone file, "link" for a plain web stream, null when this queue entry must not be shared. */
+    private String shareKind(int i) {
+        if (player == null || i < 0 || i >= player.getMediaItemCount()) return null;
+        MediaItem m = player.getMediaItemAt(i);
+        if (m.localConfiguration == null) return null;
+        Uri u = m.localConfiguration.uri;
+        return shareRule(shareOk, i, u.getScheme(), u.getAuthority());
+    }
+
+    static String shareRule(String ok, int i, String scheme, String authority) {
+        if (ok == null || i < 0 || i >= ok.length() || ok.charAt(i) != '1' || scheme == null) return null;
+        String s = scheme.toLowerCase(java.util.Locale.US);
+        if (s.equals("content") && "media".equals(authority)) return "file";
+        if (s.equals("http") || s.equals("https")) return "link";
+        return null;
+    }
+
+    /** Android's share sheet (Quick Share, WhatsApp, Telegram ...) for the video on screen. */
+    private void shareCurrent() {
+        if (player == null) return;
+        String kind = shareKind(player.getCurrentMediaItemIndex());
+        MediaItem cur = player.getCurrentMediaItem();
+        if (kind == null || cur == null || cur.localConfiguration == null) return;
+        Uri u = cur.localConfiguration.uri;
+        Intent send = new Intent(Intent.ACTION_SEND);
+        if (kind.equals("file")) {
+            String type = null;
+            try {
+                type = getContentResolver().getType(u);
+            } catch (Exception ignored) {
+                // generic video type below
+            }
+            send.setType(type != null ? type : "video/*");
+            send.putExtra(Intent.EXTRA_STREAM, u);
+            send.setClipData(ClipData.newRawUri("", u));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, u.toString());
+        }
+        // pause first, and do not count the share sheet as "leaving": no picture-in-picture over it
+        player.pause();
+        try {
+            Intent chooser = Intent.createChooser(send, "Share");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open the share list", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showInfo() {
@@ -925,6 +988,7 @@ public class NativePlayerActivity extends Activity {
         saveItemState(curIdx);
         int idx = player.getCurrentMediaItemIndex();
         curIdx = idx;
+        if (shareChip != null) shareChip.setVisibility(shareKind(idx) != null ? View.VISIBLE : View.GONE);
         Float sv = speedByIdx.get(idx);
         float target = sv != null ? sv.floatValue() : speeds[defSpIdx];
         int best = defSpIdx;
@@ -1631,6 +1695,8 @@ public class NativePlayerActivity extends Activity {
         super.onCreate(b);
         live = this;
         bgAudio = getIntent().getBooleanExtra("bgAudio", false);
+        shareOk = getIntent().getStringExtra("shareOk");
+        if (shareOk == null) shareOk = "";
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new PlayerView(this);
         view.setShowSubtitleButton(true);

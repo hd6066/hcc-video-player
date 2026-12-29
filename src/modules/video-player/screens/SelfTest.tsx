@@ -86,6 +86,7 @@ const CHECKS = [
   'Vault: folder cards and Search show a picture for MKV / HEVC videos', 'Vault: screen off during a video, then back: PIN asked, then it goes on', 'Vault: video in picture-in-picture, then Home: nothing keeps playing unlocked',
   'Vault: backup card shows, Export removes it, the tile shows the date', 'Vault: after Export, type the PIN again and the card is gone',
   'Share: one video to WhatsApp, Telegram or Quick Share arrives and plays', 'Share: a folder (several files) and a photo album arrive complete',
+  'Share: the button inside the MKV (native) player sends that video; in portrait the top buttons can be swiped',
   'Vault: fingerprint switch on in Vault settings, leave and come back: the fingerprint opens it', 'Vault: add a new fingerprint on the phone: the Vault asks for the PIN and says fingerprint unlock is off',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;

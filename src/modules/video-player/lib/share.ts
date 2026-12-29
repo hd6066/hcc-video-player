@@ -30,6 +30,9 @@ export interface SharePlan { files: ShareEntry[]; links: string[]; vault: number
 
 const withExt = (name: string, ext: string) => (!ext || name.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? name : `${name}.${ext}`);
 
+/** May the native player offer Share for this item? Phone files and plain web links only: never Vault, private or sign-in streams. */
+export const nativeShareable = (m: MediaItem) => !m.private && (m.source === 'mediastore' || (m.source === 'url' && !m.authEnc && /^https?:\/\//i.test(m.url ?? '')));
+
 /** What can be sent for these library keys (videos, audio, photos). */
 export async function planShare(keys: string[]): Promise<SharePlan> {
   const uniq = [...new Set(keys)];

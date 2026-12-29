@@ -4,6 +4,7 @@ import { db } from '../db';
 import { getSettings } from '../settings';
 import { decryptText } from './crypto';
 import { nativeShell } from './mediastore';
+import { nativeShareable } from './share';
 import { isEncFile, safePlayerOk } from './vault';
 import { toast } from './toast';
 import type { MediaItem } from '../types';
@@ -92,7 +93,7 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     });
     const t0 = Date.now();
     const pbs = getSettings().playback;
-    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, bgAudio: pbs.backgroundAudio, uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
+    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, bgAudio: pbs.backgroundAudio, shareOk: part.map((x) => (nativeShareable(x) ? '1' : '0')).join(''), uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
     for (const mk of r.marks ?? []) {
       const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
       await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });
