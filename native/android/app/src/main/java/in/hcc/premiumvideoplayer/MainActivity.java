@@ -36,6 +36,18 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // not part of this build
         }
+        try {
+            // optional fingerprint unlock of the encrypted Vault
+            registerPlugin(Class.forName("in.hcc.premiumvideoplayer.HccVaultBioPlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (Throwable ignored) {
+            // not part of this build
+        }
+        try {
+            // optional share sheet (Quick Share, WhatsApp, Telegram ...)
+            registerPlugin(Class.forName("in.hcc.premiumvideoplayer.HccSharePlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (Throwable ignored) {
+            // not part of this build
+        }
         super.onCreate(savedInstanceState);
         getBridge().setWebViewClient(new MediaWebViewClient(getBridge()));
         captureViewIntent(getIntent());

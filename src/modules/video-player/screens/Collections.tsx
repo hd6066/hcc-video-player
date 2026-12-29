@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, FolderPlus, Folders, ListMusic, Pencil, Play, Plus, Shuffle, Trash2, X, Search } from 'lucide-react';
+import { Check, FolderPlus, Folders, ListMusic, Pencil, Play, Plus, Shuffle, Trash2, X, Search, Share2 } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Screen, Sheet } from '../ui/ui';
 import { openMedia } from '../ui/MediaViews';
+import { canShare, requestShare } from '../lib/share';
 import { nav, useBackGuard, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
 import { fmtSize, fmtTime } from '../lib/util';
@@ -107,6 +108,7 @@ export function CollectionDetail({ id }: { id: number }) {
         <button className="btn btn-ghost" disabled={!allKeys.length} onClick={() => play(true)}><Shuffle size={16} />Shuffle</button>
         <button className="btn btn-ghost" onClick={() => { setPick(new Set()); setFind(''); setAdding('files'); }}><FolderPlus size={16} />Add videos</button>
         <button className="btn btn-ghost" onClick={() => { setPick(new Set()); setFind(''); setAdding('lists'); }}><ListMusic size={16} />Add playlists</button>
+        {canShare() && col.keys.length > 0 && <button className="btn btn-ghost col-span-2" onClick={() => void requestShare(col.keys)}><Share2 size={16} />Share files and photos ({col.keys.length})</button>}
       </div>
       {pls.length > 0 && <><div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Playlists</div>
         <div className="mb-3 flex flex-col gap-2">{pls.map((p) => (

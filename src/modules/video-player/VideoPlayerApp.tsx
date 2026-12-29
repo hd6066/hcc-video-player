@@ -18,6 +18,7 @@ import { MiniBar } from './screens/AudioPlayer';
 import { PinPad } from './ui/PinPad';
 import { VaultCover } from './ui/VaultCover';
 import { Sheet, Toasts } from './ui/ui';
+import { ShareHost } from './ui/ShareHost';
 import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer, closeVaultPlayback } from './engine/player';
 import { setBackgroundGate } from './lib/mediastore';
@@ -210,6 +211,7 @@ export function VideoPlayerApp() {
       )}
       <Sheet open={sec.pinRequest} onClose={() => answerVaultRequest(0)} title="Vault PIN" tall><PinPad vault title="Enter your Vault PIN" onDone={(sc) => answerVaultRequest(sc ?? 1)} /></Sheet>
       {vjob && <div className="fixed inset-x-3 top-3 z-[120] rounded-2xl bg-surface2 p-3 text-xs shadow-xl" role="status"><div className="mb-1.5 flex justify-between gap-2"><b>{vjob.label}</b><span>{Math.min(vjob.done + 1, vjob.total)}/{vjob.total}</span></div><div className="truncate text-muted">{vjob.name || 'Starting...'}</div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-secondary" style={{ width: `${Math.round((vjob.done / Math.max(1, vjob.total)) * 100)}%` }} /></div><div className="mt-1.5 text-muted">Keep the app open until this finishes.</div></div>}
+      <ShareHost />
       <Toasts />
       {splash && <Splash />}
     </div>

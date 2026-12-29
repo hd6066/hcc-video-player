@@ -8,7 +8,7 @@ import { useSecurity, requestVaultSection } from '../lib/security';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
-import { shareFiles } from '../lib/mediastore';
+import { canShare, requestShare } from '../lib/share';
 import { CollectionPicker } from '../ui/SelectionTools';
 import { addImagesToVault, deleteVaultImages, takeImagesOut } from '../lib/vaultMove';
 import { dupGroups, HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
@@ -159,6 +159,7 @@ export function Images() {
         return (
           <div key={a.key} {...b} className={`relative overflow-hidden rounded-2xl bg-surface2 ${on ? 'ring-2 ring-primary' : ''}`}>
             <div className="grid aspect-square grid-cols-2 grid-rows-2 gap-0.5">{[0, 1, 2, 3].map((n) => a.items[n] ? <img key={n} src={a.items[n].thumb} loading="lazy" alt="" className="h-full w-full object-cover" /> : <div key={n} className="bg-black/20" />)}</div>
+            {!vaultMode && !selecting && canShare() && <button type="button" aria-label={`Share album ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void requestShare(a.items.map((i) => i.key)); }} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur"><Share2 size={15} /></button>}
             <div className="p-2"><div className="truncate text-sm font-medium">{a.title}</div><div className="text-xs text-muted">{a.items.length} photos · {fmtSize(a.items.reduce((t, x) => t + x.size, 0))}</div></div>
             <button type="button" aria-label={on ? `Deselect ${a.title}` : `Select ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleAlbum(a.key); }} className={`absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold ${on ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/50 text-transparent'}`}>✓</button>
           </div>);
@@ -176,7 +177,10 @@ export function Images() {
         <button aria-label="Sort" className="rounded-xl bg-surface2 px-3" onClick={() => setSheet('sort')}><ArrowDownUp size={18} /></button>
         <button aria-label="Select" className={`rounded-xl px-3 ${pick ? 'bg-primary text-white' : 'bg-surface2'}`} onClick={() => setPick((v) => !v)}><CheckSquare size={18} /></button>
       </div>
-      {og && <button className="mb-2 flex items-center gap-1 text-xs text-primary" onClick={() => setOpenG('')}><ChevronLeft size={14} />All groups</button>}
+      {og && <div className="mb-2 flex items-center justify-between">
+        <button className="flex items-center gap-1 text-xs text-primary" onClick={() => setOpenG('')}><ChevronLeft size={14} />All groups</button>
+        {!vaultMode && !selecting && canShare() && <button className="chip" onClick={() => void requestShare(og.items.map((i) => i.key))}><Share2 size={14} />Share all ({og.items.length})</button>}
+      </div>}
       {filter === 'dup' && base.length > 0 && <div className="mb-3 flex items-center gap-2 rounded-xl bg-surface p-3 text-xs"><span className="flex-1">{dupGroups(visible).length} sets of look-alike photos (same size and pixels). Keep one of each, then trash the rest.</span><button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={() => { const extra = dupGroups(visible).flatMap((g) => [...g].sort((a, b) => (a.lastModified || a.addedAt) - (b.lastModified || b.addedAt)).slice(1)); setPick(true); setSel(new Set(extra.map((x) => x.key))); toast(`${extra.length} extra copies selected (the oldest of each set is kept)`); }}>Select extra copies</button></div>}
       {<div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">{IMG_FILTERS.filter(([f]) => f === 'all' || (counts.get(f) ?? 0) > 0 || f === filter).map(([f, l]) => <button key={f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs ${filter === f ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{l}{f !== 'all' && <span className="ml-1 opacity-70">{counts.get(f)}</span>}</button>)}</div>}
       {all.length > 0 && <div className="mb-2 flex items-center justify-between text-xs text-muted"><span>{showGroups ? `${groups.length} groups · ${base.length} photos` : `${list.length} photos · ${fmtSize(list.reduce((s, x) => s + x.size, 0))}`}</span>
@@ -197,7 +201,7 @@ export function Images() {
               ? [<Unlock size={18} />, 'Move out', async () => { toast(await takeImagesOut(selKeys), 6000); clear(); }, true]
               : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addImagesToVault(selKeys, vs); if (!msg) return; toast(msg, 8000); clear(); }, true],
             ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
-            [<Share2 size={18} />, 'Share', () => { void shareFiles(selKeys).catch((e) => toast((e as Error).message)); }, native && !vaultMode],
+            [<Share2 size={18} />, 'Share', () => { void requestShare(selKeys); }, canShare() && !vaultMode],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, vaultMode ? 'Delete' : 'Trash', vaultMode ? doVaultDelete : doTrash, vaultMode || native],
           ].filter((x) => x[3]).map((x, n) => <button key={n} onClick={x[2] as () => void} className="flex min-w-16 shrink-0 flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] active:bg-white/10">{x[0] as React.ReactNode}{x[1] as string}</button>)}
@@ -264,7 +268,7 @@ export function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; sta
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
   const gest = useRef({ d0: 0, z0: 1, moved: 0, sx: 0, sy: 0, px: 0, py: 0 });
   const last = useRef(0);
-  const native = Capacitor.isNativePlatform() && !vault; // phone-gallery actions (share, open with, trash) do not apply to files inside the Vault
+  const native = Capacitor.isNativePlatform() && !vault; // phone-gallery actions (open with, trash) do not apply to files inside the Vault
   useBackGuard(true, onClose);
   const cur = list[Math.min(i, list.length - 1)];
   const go = (d: number) => { setRot(0); setZoom(1); setPan({ x: 0, y: 0 }); setI((v) => Math.max(0, Math.min(list.length - 1, v + d))); };
@@ -310,7 +314,7 @@ export function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; sta
         <button aria-label="Favorite" onClick={() => db.images.update(cur.key, { favorite: cur.favorite ? 0 : 1 })} className="rounded-full bg-black/40 p-2"><Heart size={18} className={cur.favorite ? 'fill-red-400 text-red-400' : ''} /></button>
         <button aria-label="Photo info" onClick={() => setInfo(true)} className="rounded-full bg-black/40 p-2"><Info size={18} /></button>
         <button aria-label="Rotate (view only)" onClick={() => setRot((r) => (r + 90) % 360)} className="rounded-full bg-black/40 p-2"><RotateCw size={18} /></button>
-        {native && <button aria-label="Share" onClick={() => void shareFiles([cur.key]).catch((e) => toast((e as Error).message))} className="rounded-full bg-black/40 p-2"><Share2 size={18} /></button>}
+        {!vault && canShare() && <button aria-label="Share" onClick={() => void requestShare([cur.key])} className="rounded-full bg-black/40 p-2"><Share2 size={18} /></button>}
         {native && <button aria-label="Open with" onClick={() => void openImageExternal(cur.key).catch((e) => toast((e as Error).message))} className="rounded-full bg-black/40 p-2"><ExternalLink size={18} /></button>}
         {native && <button aria-label="Trash" onClick={async () => { if (!confirm('Move this photo to the Trash? Android will ask you to confirm.')) return; try { if (await trashImages([cur.key])) toast('Moved to Trash'); } catch (e) { toast((e as Error).message); } }} className="rounded-full bg-black/40 p-2"><Trash2 size={18} className="text-red-400" /></button>}
       </div>

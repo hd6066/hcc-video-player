@@ -473,6 +473,74 @@ public final class HccVaultCrypto {
         }
     }
 
+    /* ---------------- fingerprint unlock support (HccVaultBioPlugin) ---------------- */
+
+    /**
+     * The open keys of section 1, packed so the caller can seal them with a Keystore key. Null when section 1 is not open.
+     * The caller wipes the returned bytes. Section 2 is never exported.
+     */
+    static byte[] exportKeys() {
+        synchronized (LOCK) {
+            if (WRITE_KID[1] == 0 || !KEYS.containsKey(WRITE_KID[1])) return null;
+            String vid = ensureVaultId();
+            if (vid.isEmpty()) return null;
+            int n = 0;
+            for (Integer kid : KEYS.keySet()) if (Integer.valueOf(1).equals(KID_SECTION.get(kid))) n++;
+            byte[] v = vid.getBytes(UTF8);
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(1 + v.length + 8 + n * 36);
+            b.put((byte) v.length).put(v).putInt(WRITE_KID[1]).putInt(n);
+            for (Map.Entry<Integer, byte[]> e : KEYS.entrySet()) {
+                if (!Integer.valueOf(1).equals(KID_SECTION.get(e.getKey()))) continue;
+                b.putInt(e.getKey().intValue()).put(e.getValue(), 0, 32);
+            }
+            return b.array();
+        }
+    }
+
+    /**
+     * Opens section 1 with keys packed by exportKeys(). "stale" when the key file is no longer the one they were packed from
+     * (other Vault, key reset, second section merged in since): the PIN is needed again.
+     */
+    static String importKeys(byte[] packed) {
+        synchronized (LOCK) {
+            Map<Integer, byte[]> got = new HashMap<Integer, byte[]>();
+            try {
+                java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(packed);
+                byte[] v = new byte[b.get() & 0xff];
+                b.get(v);
+                int write = b.getInt();
+                int n = b.getInt();
+                if (n < 1 || n > 1000) return "stale";
+                for (int i = 0; i < n; i++) {
+                    int kid = b.getInt();
+                    byte[] k = new byte[32];
+                    b.get(k);
+                    got.put(kid, k);
+                }
+                JSONObject j = readKeys();
+                if (j == null || !new String(v, UTF8).equals(j.optString("vid", ""))) return "stale";
+                JSONObject slots = j.optJSONObject("slots");
+                JSONObject s = slots == null ? null : slots.optJSONObject("1");
+                if (s == null || s.getInt("kid") != write || !got.containsKey(write)) return "stale";
+                JSONArray ring = j.optJSONArray("ring");
+                if (ring != null) for (int i = 0; i < ring.length(); i++) {
+                    if (!got.containsKey(ring.getJSONObject(i).getInt("kid"))) return "stale";
+                }
+                for (Map.Entry<Integer, byte[]> e : got.entrySet()) {
+                    KEYS.put(e.getKey(), e.getValue().clone());
+                    KID_SECTION.put(e.getKey(), 1);
+                }
+                WRITE_KID[1] = write;
+                lockPending = false;
+                return "ok";
+            } catch (Exception e) {
+                return "stale";
+            } finally {
+                for (byte[] k : got.values()) wipe(k);
+            }
+        }
+    }
+
     /* ---------------- backup support: which Vault a key file belongs to, which key ids it covers ---------------- */
 
     private static String newVaultId() {

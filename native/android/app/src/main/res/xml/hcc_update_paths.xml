@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="hcc_update" path="update/" />
+    <!-- copies made for "Share" of files that only exist inside the app -->
+    <cache-path name="hcc_share" path="share/" />
 </paths>

@@ -2,6 +2,7 @@ import { rebuildThumbs } from '../lib/mediastore';
 import { useEffect, useState } from 'react';
 import { Empty, Row, Screen, Section, SelectRow, SliderRow, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
+import { vaultBioKnown, vaultBioOff } from '../lib/vaultBio';
 import { patchSettings, useSettings, type Role } from '../settings';
 import { biometricAvailable, clearPin, hasPin, hasPin2, lockAppNow, pinFailed, pinLockedForSec, pinSucceeded, setPin, verifyPin, verifyPin2 } from '../lib/security';
 import { S, safeKeysKnown, safeRefresh, safeRewrap } from '../lib/vault';
@@ -44,6 +45,7 @@ export function SecuritySettings() {
             if (r === 'noaccess') return 'Allow "All files access" first (Vault > Safe storage): the encrypted Vault must be re-locked with the new PIN.';
             if (r === 'badpin' || r.startsWith('error:')) return `The encrypted Vault could not be re-locked with the new PIN, so the PIN was not changed (${r}).`;
             await setPin(pin);
+            if (vaultBioKnown()) { await vaultBioOff(); toast('Fingerprint unlock of the Vault is off. Turn it on again in Vault settings.', 5000); }
           } : undefined}
           onDone={() => { setStage('idle'); setOld(''); toast('PIN saved'); }} /> : (
           <>
@@ -70,7 +72,7 @@ export function SecuritySettings() {
             <Section title="Privacy">
               <ToggleRow title="Private viewing mode" sub="Do not save history, resume positions or learning data for non-private items" checked={s.privateMode} onChange={(v) => patchSettings({ security: { privateMode: v } })} />
               {bioOk
-                ? <ToggleRow title="Biometric unlock" sub="Fingerprint or face instead of typing the PIN. The PIN always still works." checked={s.biometric} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { biometric: v } })} />
+                ? <ToggleRow title="Biometric unlock" sub="Fingerprint or face instead of typing the PIN. The PIN always still works. The encrypted Vault has its own switch in Vault settings." checked={s.biometric} disabled={!hasPin()} onChange={(v) => patchSettings({ security: { biometric: v } })} />
                 : <Unavailable title="Biometric unlock" why={isNativePlatform() ? 'No fingerprint or face is enrolled on this phone, or the phone does not support it.' : WEB_UNAVAILABLE.biometric} />}
             </Section>
             <p className="px-1 text-xs text-muted">Stream credentials are encrypted with a non-extractable key kept in IndexedDB. Screenshot and screen-recording prevention is not available/guaranteed on all devices and is not claimed. Permissions: file access is limited to what you pick. On Android the optional device scan reads only videos and music through the media permission (switch it off in Storage).</p>

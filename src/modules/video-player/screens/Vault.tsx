@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Archive, Check, ChevronRight, Film, Folder, FolderPlus, History as HistoryIcon, Image as ImageIcon, KeyRound, LayoutGrid, List as ListIcon, Lock, Music, Pencil, Play, Plus, Search, Settings as SettingsIcon, Shield, ShieldCheck, TriangleAlert, Unlock } from 'lucide-react';
 import { db } from '../db';
-import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
+import { Empty, Row, Screen, Section, Sheet, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
 import { closeVaultPlayback } from '../engine/player';
 import { VaultSearch } from './VaultSearch';
@@ -13,6 +13,7 @@ import { S, V, isEncFile, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, sa
 import { hasPin, hasPin2, lockPrivate, removePin2, setPin, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
 import { nav, q, useRoute } from '../lib/router';
 import { backupDay, backupStatus, clearSnooze, snoozeBackup } from '../lib/vaultReminder';
+import { quietBio, vaultBioEnable, vaultBioOff, vaultBioStatus, type BioState } from '../lib/vaultBio';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { patchSettings, useSettings } from '../settings';
@@ -132,7 +133,7 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
   const [, setSnoozed] = useState(0);
   const thumbs = photos.filter((p) => p.thumb).slice(0, 3);
   return (
-    <Screen title="Vault" noBack actions={<div className="flex items-center gap-2"><button className="chip" onClick={() => nav('/private?t=search')}><Search size={14} />Search</button><button className="chip" onClick={() => { closeVaultPlayback(); lockPrivate(); }}><Lock size={14} />Lock</button></div>}>
+    <Screen title="Vault" noBack actions={<div className="flex items-center gap-2"><button className="chip" onClick={() => nav('/private?t=search')}><Search size={14} />Search</button><button className="chip" onClick={() => { quietBio(); closeVaultPlayback(); lockPrivate(); }}><Lock size={14} />Lock</button></div>}>
       <div className="relative mb-3 overflow-hidden rounded-3xl p-4 ring-1 ring-white/10" style={{ background: 'linear-gradient(135deg, rgb(7 143 112 / .55) 0%, rgb(16 40 36) 55%, rgb(28 30 35) 100%)' }}>
         <div className="flex items-center gap-3">
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-black/30 text-secondary ring-1 ring-white/10">{encrypted && plain === 0 ? <ShieldCheck size={26} /> : <Shield size={26} />}</span>
@@ -176,6 +177,28 @@ function Dashboard({ c, onAdd }: { c: Ctx; onAdd: () => void }) {
 }
 
 const encNames = (items: MediaItem[], photos: ImageItem[]) => [...items, ...photos].map((x) => x.vaultFile).filter((f): f is string => isEncFile(f));
+
+/** Opt-in: a copy of the main section's key, sealed by the phone's secure hardware and released only by a fingerprint. */
+function FingerprintRow({ keyOpen }: { keyOpen: boolean }) {
+  const [s, setS] = useState<BioState>();
+  const [wait, setWait] = useState(false);
+  useEffect(() => { void vaultBioStatus().then(setS); }, []);
+  const title = 'Unlock with fingerprint';
+  if (!s) return <Unavailable title={title} why="Checking…" />;
+  if (!s.inBuild) return <Unavailable title={title} why="Not part of this app build." />;
+  if (!s.supported) return <Unavailable title={title} why="Needs Android 11 or newer and a saved fingerprint that Android rates as strong (most face unlocks are not)." />;
+  if (!s.on && !keyOpen) return <Unavailable title={title} why="Turn on Safe storage, then lock the Vault and type your PIN once." />;
+  return <ToggleRow title={title} sub="Opens this Vault without the PIN. Anyone whose fingerprint is saved on this phone can then open it. Your PIN keeps working." checked={s.on} disabled={wait} onChange={async (v) => {
+    setWait(true);
+    if (v) {
+      const why = await vaultBioEnable();
+      if (!why) toast('Fingerprint unlock is on.');
+      else if (why !== 'cancel') toast(why === 'locked' ? 'Lock the Vault and type your PIN once, then try again.' : `Could not turn it on (${why}).`, 6000);
+    } else await vaultBioOff();
+    setS(await vaultBioStatus());
+    setWait(false);
+  }} />;
+}
 
 /** Export / Import of the encrypted Vault (the copy keeps working with your PIN; nothing is decrypted). */
 function BackupSheet({ c, open, onClose }: { c: Ctx; open: boolean; onClose: () => void }) {
@@ -332,9 +355,13 @@ function SettingsView({ c }: { c: Ctx }) {
             if (r === 'locked') { toast('Open the Vault again with your main PIN, then retry.', 6000); return; }
             if (r === 'noaccess') { toast('Allow "All files access" first (Safe storage), so the encrypted files of that section can be moved into this one.', 7000); return; }
             if (r === 'badpin' || r.startsWith('error:')) { toast(`Could not move the encrypted files of that section (${r}). Nothing was changed.`, 7000); return; }
-            await removePin2(); toast('Second password removed');
+            await removePin2(); await vaultBioOff(); toast('Second password removed');
           }} />}
         </> : <Row icon={<Lock />} title="Second password" sub="Passwords are managed from the main section: open the Vault with your main PIN." />}
+      </Section>
+      <Section title="Fingerprint">
+        {section !== 1 ? <Unavailable title="Unlock with fingerprint" why="Only the main section can be opened with a fingerprint. This section always needs its password." />
+          : <FingerprintRow keyOpen={keyOpen} />}
       </Section>
       {safe.plugin ? <Section title="Safe storage (encrypted, kept after uninstall)">
         {!safe.granted ? (

@@ -110,6 +110,7 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 export type SafeResult = 'skip' | 'ok' | 'created' | 'badpin' | 'nokeys' | 'noaccess' | 'locked' | `error:${string}`;
 /** Opens the encrypted key of a section with the PIN just typed. 'skip' = Safe storage is not in use (web, old build, or no All files access yet). */
 export async function safeUnlock(pin: string, section: 1 | 2): Promise<SafeResult> {
+  await lockSettled();
   const a = await safeRefresh();
   if (!a.plugin || !a.granted) return 'skip';
   try {
@@ -123,13 +124,16 @@ export async function safeUnlock(pin: string, section: 1 | 2): Promise<SafeResul
 let beforeLock: (() => Promise<void> | undefined) | null = null;
 /** vaultMove registers a function that writes pending playback details into the encrypted files; it must run while the key is still open. */
 export const onBeforeSafeLock = (f: () => Promise<void> | undefined) => { beforeLock = f; };
+let locking: Promise<unknown> = Promise.resolve();
+/** A lock still being carried out. An unlock waits for it, or the late wipe would take the key just opened. */
+export const lockSettled = () => locking;
 export function safeLock(): void {
   if (!Capacitor.isNativePlatform() || !safe.plugin) return;
   const pre = beforeLock ? beforeLock() : undefined;
   const lock = () => S.vaultLock().then(() => safeRefresh(), () => undefined);
-  if (!pre) { void lock(); return; }
+  if (!pre) { locking = lock(); return; }
   // the key is wiped after the pending details are written, but never later than 3 s
-  void Promise.race([pre.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 3000))]).then(lock);
+  locking = Promise.race([pre.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 3000))]).then(lock);
 }
 /** Is this section open for encrypting right now? */
 export async function safeReadyFor(section: 1 | 2): Promise<boolean> {

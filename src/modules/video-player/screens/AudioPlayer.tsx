@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Music, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Timer, Video, X } from 'lucide-react';
+import { ChevronDown, Music, Pause, Play, Repeat, Repeat1, Share2, Shuffle, SkipBack, SkipForward, Timer, Video, X } from 'lucide-react';
 import { player, useClock, usePlayer } from '../engine/player';
 import { fmtTime } from '../lib/util';
 import { back, nav } from '../lib/router';
@@ -8,6 +8,7 @@ import { Sheet, SliderRow, ToggleRow } from '../ui/ui';
 import { patchSettings, useSettings } from '../settings';
 import { EQ_FREQS, EQ_PRESETS } from '../engine/audioFx';
 import { toast } from '../lib/toast';
+import { canShare, requestShare } from '../lib/share';
 
 export function Visualizer() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -73,6 +74,7 @@ export function AudioPlayerScreen() {
           <button className="chip" onClick={() => setFx(true)}>Equalizer</button>
           <button className="chip" onClick={() => setSleep(true)}><Timer size={14} />{st.sleepAt || st.sleepEnd ? 'Timer on' : 'Sleep'}</button>
           <button className="chip" onClick={() => nav('/queue')}>Queue</button>
+          {!it.private && canShare() && <button className="chip" onClick={() => { if (st.key) void requestShare([st.key]); }}><Share2 size={14} />Share</button>}
         </div>
       </div>
       <Sheet open={fx} onClose={() => setFx(false)} title="Equalizer"><Eq /></Sheet>

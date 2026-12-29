@@ -240,13 +240,3 @@ export async function openInOtherApp(key: string): Promise<void> {
   if (key.startsWith('ms:') && id) await P.openExternal({ kind, id: Number(id) });
   else throw new Error('Only files found by the device scan can be opened in another app.');
 }
-
-/** Share phone-scanned files (up to 50) with other apps. */
-export async function shareFiles(keys: string[]): Promise<void> {
-  const by: Record<string, number[]> = {};
-  for (const k of keys) { const [pre, kind, id] = k.split(':'); if (pre === 'ms' && id) (by[kind] ||= []).push(Number(id)); }
-  const kinds = Object.keys(by);
-  if (!kinds.length) throw new Error('Only files found by the device scan can be shared.');
-  if (kinds.length > 1) throw new Error('Select one kind of file (all photos, or all videos) to share.');
-  await P.shareMedia({ kind: kinds[0], ids: by[kinds[0]] });
-}

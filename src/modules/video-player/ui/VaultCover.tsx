@@ -4,6 +4,7 @@ import { player, usePlayer } from '../engine/player';
 import { hasPin, unlockPrivate, useSecurity } from '../lib/security';
 import { nav } from '../lib/router';
 import { PinPad } from './PinPad';
+import { quietBio } from '../lib/vaultBio';
 
 /** A Vault file must not stay on screen (or keep playing) once the Vault has locked, for example after the app was in the background.
  *  In the full player the picture is covered until the PIN of that file's section is typed; anywhere else the file is simply closed. */
@@ -35,7 +36,7 @@ export function VaultCover() {
   }, [locked, full, st.vid]);
 
   if (!locked || !full) return null;
-  const close = () => { player.close(); nav('/private'); };
+  const close = () => { quietBio(); player.close(); nav('/private'); };
   const open = (section: 1 | 2 = 1) => {
     if (section !== owner) { player.close(); unlockPrivate(section); nav('/private'); return; } // that PIN opens its own section
     const { key, queue, error } = player.getState();
@@ -48,7 +49,7 @@ export function VaultCover() {
     <div role="dialog" aria-label="Vault locked" className="safe-t fixed inset-0 z-[150] overflow-y-auto bg-bg p-4">
       <div className="flex justify-end"><button className="chip" onClick={close}><X size={14} />Close video</button></div>
       {/* the pad (and fingerprint) only when the app is on screen again */}
-      {seen && <PinPad vault title="Vault locked" onDone={open} />}
+      {seen && <PinPad vault noBio={owner !== 1} title="Vault locked" onDone={open} />}
       <p className="text-center text-xs text-muted">The app was in the background. Type your PIN to go on.</p>
     </div>
   );

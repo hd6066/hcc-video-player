@@ -3,9 +3,10 @@ import { enterNativePip, hookPip, nativePipSupported, setAutoPip, usePipActive }
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
-  Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, SkipBack, SkipForward, Sparkles,
+  Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, Share2, SkipBack, SkipForward, Sparkles,
   Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity, ListPlus, ChevronsRight, SlidersHorizontal, Music2, Bookmark, Lightbulb, X,
 } from 'lucide-react';
+import { canShare, requestShare } from '../lib/share';
 import type { AspectMode } from '../types';
 import { player, useClock, usePlayer } from '../engine/player';
 import { patchSettings, useSettings } from '../settings';
@@ -201,6 +202,9 @@ function VideoControls() {
 
   const tile = (label: string, icon: React.ReactNode, fn: () => void, on = false, keep = false) => ({ label, icon, on, fn: () => { if (!keep) setSheet(null); fn(); } });
   const open = (id: SheetId) => () => setSheet(id);
+  const shareable = !!st.key && !st.item?.private && canShare();
+  // paused first: the person is about to leave for another app
+  const share = () => { if (!st.key) return; player.pause(); void requestShare([st.key]); };
   const loopName = st.loop === 'off' ? 'off' : st.loop === 'one' ? 'this video' : 'playlist';
   const allTiles = [
     tile('Lock', <Lock size={22} />, () => { player.setLocked(true); setShow(false); }),
@@ -211,6 +215,7 @@ function VideoControls() {
     tile('Play as audio', <Music2 size={22} />, () => player.setAudioOnly(true)),
     C.pip && (caps.pip || nativePip) && tile('Pop-up player (PiP)', <PictureInPicture2 size={22} />, pip),
     tile(`Repeat mode: ${loopName}`, <Repeat size={22} />, () => player.cycleLoop(), st.loop !== 'off', true),
+    shareable && tile('Share', <Share2 size={22} />, share),
     tile('Video information', <Info size={22} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
     tile('Bookmarks', <Bookmark size={22} />, open('marks')),
     C.ab && tile(st.abA == null ? 'A-B repeat' : st.abB == null ? 'A-B repeat: set B' : 'A-B repeat: clear', <Repeat1 size={22} />, () => player.setAB(), st.abA != null, true),
@@ -267,6 +272,7 @@ function VideoControls() {
             {st.levels.length > 0 && <button className="chip" onClick={() => setSheet('quality')}><Layers size={14} />{st.level < 0 ? 'Auto' : st.levels[st.level]?.label}</button>}
             {C.cast && caps.remotePlayback && <button aria-label="Cast" onClick={cast} className={ic(false)}><Cast size={18} /></button>}
             {C.pip && (caps.pip || nativePip) && <button aria-label="Picture in picture" onClick={pip} className={ic(false)}><PictureInPicture2 size={18} /></button>}
+            {shareable && <button aria-label="Share" onClick={share} className={ic(false)}><Share2 size={18} /></button>}
             <button aria-label="More" onClick={() => setSheet('all')} className={ic(false)}><MoreVertical size={18} /></button>
           </div>
 

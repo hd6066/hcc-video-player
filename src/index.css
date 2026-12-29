@@ -17,6 +17,8 @@ body { margin: 0; font-family: Inter, system-ui, -apple-system, 'Segoe UI', Robo
 button { -webkit-user-select: none; user-select: none; }
 .safe-t { padding-top: env(safe-area-inset-top); }
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
+/* bottom action bars of a selection: .safe-b alone would drop the bar's own bottom padding, leaving icons on the screen edge */
+.safe-b.py-3 { padding-bottom: calc(env(safe-area-inset-bottom) + 0.75rem); }
 .card { @apply rounded-2xl bg-surface; }
 .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition active:scale-95 disabled:opacity-40 disabled:active:scale-100; }
 .btn-primary { @apply bg-primary text-white; }

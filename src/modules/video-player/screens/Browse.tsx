@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus, Lock } from 'lucide-react';
+import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus, Lock, Share2 } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
@@ -15,6 +15,7 @@ import type { MediaItem } from '../types';
 import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
 import { MoveSheet, PlaylistPicker } from './Library';
 import { toast } from '../lib/toast';
+import { canShare, requestShare } from '../lib/share';
 
 export function Folders() {
   const lib = useSettings().library;
@@ -69,6 +70,7 @@ export function Folders() {
                   <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
                   <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(size)} · {fmtTime(dur)}</div></div>
                 </button>
+                {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="p-1" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={18} className="text-secondary" /></button>}
                 {!selecting && <button aria-label={hidden ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{hidden ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
               </div>);
             const big = lib.folderView === 'cards';
@@ -79,7 +81,7 @@ export function Folders() {
                     {items.slice(0, 4).map((m, i) => <div key={m.key} className={`min-h-0 overflow-hidden ${items.length === 1 ? 'col-span-2 row-span-2' : items.length === 2 ? 'row-span-2' : items.length === 3 && i === 0 ? 'row-span-2' : ''}`}><Thumb m={m} bare className="h-full w-full" /></div>)}
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/20" />
                     {selecting && <span className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel.has(f) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel.has(f) && <Check size={16} />}</span>}
-                    {hidden && <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px]">Hidden</span>}
+                    {hidden && <span className={`absolute top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px] ${canShare() && !selecting ? 'right-14' : 'right-3'}`}>Hidden</span>}
                     <div className="absolute inset-x-3 bottom-2.5">
                       <div className={`truncate font-semibold drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{f.split('/').pop()}</div>
                       <div className="mt-0.5 truncate text-[11px] text-white/75">{items.length} files · {fmtSize(size)}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
@@ -87,6 +89,7 @@ export function Folders() {
                   </div>
                   {big && <div className="truncate px-3.5 py-2 text-[11px] text-muted">{f}</div>}
                 </button>
+                {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur active:scale-90" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} /></button>}
               </div>);
           })}
         </div>)}
@@ -94,6 +97,7 @@ export function Folders() {
       {selecting && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
           <button aria-label="Play folders" disabled={!files.length} onClick={() => { void openMedia(files[0], keys); off(); }}><Play size={20} /></button>
+          {canShare() && <button aria-label="Share folders" className="flex items-center gap-1.5 text-sm" disabled={!files.length} onClick={() => void requestShare(keys)}><Share2 size={20} />Share</button>}
           <button aria-label="Folder information" disabled={!files.length} onClick={() => setInfo(true)}><InfoIcon size={20} /></button>
           <button aria-label="Move folders" disabled={!files.length} onClick={() => setMv(true)}><FolderInput size={20} /></button>
           <button aria-label="Add to Collection" disabled={!files.length} onClick={() => setCol(true)}><FolderPlus size={20} /></button>

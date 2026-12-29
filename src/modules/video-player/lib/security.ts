@@ -5,6 +5,7 @@ import { checkPin, hashPin } from './crypto';
 import { nativeShell } from './mediastore';
 import { db } from '../db';
 import { safeLock, safeRefresh, safeState } from './vault';
+import { vaultBioOff } from './vaultBio';
 
 // Vault: 0 = locked, 1 = section opened with the main PIN, 2 = section opened with the second PIN.
 let vaultSection: 0 | 1 | 2 = 0;
@@ -71,6 +72,7 @@ export async function biometricUnlock(): Promise<boolean> {
 export function clearPin() {
   patchSettings({ security: { pinHash: '', pinSalt: '', appLock: false, biometric: false } });
   void removePin2();
+  void vaultBioOff();
   vaultSection = 0; appLocked = false; emit();
 }
 export const unlockPrivate = (section: 1 | 2 = 1) => { vaultSection = section; emit(); };

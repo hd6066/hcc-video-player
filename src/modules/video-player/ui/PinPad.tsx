@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Delete, Lock } from 'lucide-react';
 import { setPin, verifyPin, verifyPin2, vaultSectionFor, hasPin, hasPin2, pinFailed, pinSucceeded, pinLockedForSec, biometricUnlock } from '../lib/security';
 import { getSettings } from '../settings';
 import { safeKeysKnown, safeUnlock } from '../lib/vault';
+import { bioQuiet, vaultBioKnown, vaultBioUnlock } from '../lib/vaultBio';
 import { toast } from '../lib/toast';
 
 /** mode "verify" checks the stored PIN; "create" asks twice and stores a PBKDF2 hash. */
 /** vault: the entered PIN may be the main PIN (section 1) or the second PIN (section 2); onDone gets the section.
  *  onSet: create mode stores the new PIN elsewhere (used for the second password); it returns an error text or nothing. */
-export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' | 'create'; title?: string; onDone: (section?: 1 | 2) => void; vault?: boolean; onSet?: (pin: string) => Promise<string | void> }) {
+export function PinPad({ mode, title, onDone, vault, onSet, noBio }: { mode?: 'verify' | 'create'; title?: string; onDone: (section?: 1 | 2) => void; vault?: boolean; onSet?: (pin: string) => Promise<string | void>; noBio?: boolean }) {
   const m = mode ?? (hasPin() ? 'verify' : 'create');
   const [pin, setP] = useState('');
   const [first, setFirst] = useState('');
@@ -16,7 +17,32 @@ export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' 
   const len = 4;
   const [wait, setWait] = useState(pinLockedForSec());
   useEffect(() => { if (!wait) return; const t = setInterval(() => setWait(pinLockedForSec()), 1000); return () => clearInterval(t); }, [wait]);
-  // the encrypted Vault key can only be opened with the typed PIN, so fingerprint / face is not offered for the Vault once it is in use
+  // the app's fingerprint / face check only says yes or no, which cannot open the encrypted key: once the encrypted Vault
+  // is in use it has its own fingerprint unlock (main section only, switched on in Vault settings)
+  const [vbio, setVbio] = useState(() => !!vault && !noBio && m === 'verify' && safeKeysKnown() && vaultBioKnown());
+  const asking = useRef(false);
+  const tryVaultBio = async () => {
+    if (asking.current) return;
+    asking.current = true;
+    const r = await vaultBioUnlock();
+    asking.current = false;
+    if (r === 'ok') { pinSucceeded(); onDone(1); return; }
+    if (r === 'cancel') return;
+    if (r === 'noaccess') { setMsg('Allow "All files access" first: the encrypted Vault cannot be read without it.'); return; }
+    setVbio(false);
+    if (r === 'changed') setMsg('The fingerprints on this phone changed, so fingerprint unlock is off. Type your PIN.');
+    else if (r === 'stale') setMsg('The Vault keys changed, so fingerprint unlock is off. Type your PIN.');
+    else if (r === 'failed') setMsg('Fingerprint unlock did not work and is off. Type your PIN.');
+  };
+  useEffect(() => {
+    if (!vbio || bioQuiet()) return;
+    if (!document.hidden) { void tryVaultBio(); return; }
+    // not while the app is off screen: ask when it is back
+    const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); void tryVaultBio(); } };
+    document.addEventListener('visibilitychange', f);
+    return () => document.removeEventListener('visibilitychange', f);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, []);
   const bio = m === 'verify' && getSettings().security.biometric && !(vault && safeKeysKnown());
   const tryBio = async () => { if (await biometricUnlock()) onDone(1); };
   useEffect(() => { if (bio) void tryBio(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
@@ -70,6 +96,7 @@ export function PinPad({ mode, title, onDone, vault, onSet }: { mode?: 'verify' 
         <button onClick={() => press('0')} className="h-14 w-14 rounded-full bg-surface text-xl active:bg-primary">0</button>
         <button onClick={submit} disabled={wait > 0} className="h-14 w-14 rounded-full bg-primary text-sm font-semibold disabled:opacity-40">OK</button>
         {bio && <button onClick={tryBio} className="col-span-3 rounded-full bg-surface py-2 text-sm">Use fingerprint / face</button>}
+        {vbio && <button onClick={tryVaultBio} className="col-span-3 rounded-full bg-surface py-2 text-sm">Use fingerprint</button>}
       </div>
     </div>
   );

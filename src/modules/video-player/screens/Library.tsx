@@ -15,11 +15,12 @@ import { requestVaultSection, useSecurity } from '../lib/security';
 import { nav, q, replace, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
-import { mediaStoreAvailable, moveDeviceMedia, openInOtherApp, renameDeviceMedia, shareFiles, scanDevice, trashDeviceMedia } from '../lib/mediastore';
+import { mediaStoreAvailable, moveDeviceMedia, openInOtherApp, renameDeviceMedia, scanDevice, trashDeviceMedia } from '../lib/mediastore';
 import { Capacitor } from '@capacitor/core';
 import { extOf } from '../lib/util';
 import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
 import { duplicateKeys } from '../lib/selection';
+import { canShare, requestShare } from '../lib/share';
 
 export function useDeviceScan() {
   const [available, setAvailable] = useState(false);
@@ -157,6 +158,8 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button className="btn btn-primary flex-1" onClick={() => openMedia(shown[0], queue)}><Play size={16} />Play all ({shown.length})</button>
           <button className="btn btn-ghost flex-1" onClick={() => { const sh = [...shown].sort(() => Math.random() - 0.5); openMedia(sh[0], sh.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
         </div>)}
+      {folder && !vaultMode && !selecting && items.length > 0 && canShare() && (
+        <button className="btn btn-ghost mb-3 w-full" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} />{search ? 'Share these' : 'Share folder'} ({items.length})</button>)}
       {raw === undefined ? <div className="flex flex-col gap-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton aspect-video w-full rounded-3xl" />)}</div> : items.length === 0 ? (
         <Empty text={vaultMode ? 'Nothing here. Add folders from the Vault screen.' : mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
@@ -189,7 +192,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         </div>)}
       {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras noCol={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+          <SelExtras noCol={vaultMode} noShare={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           {!vaultMode && <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>}
           {!vaultMode && <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>}
@@ -200,7 +203,6 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
             const vs = await requestVaultSection(nav, toast); if (!vs) return;
             const msg = await addMediaToVault(keys, vs); if (msg) { toast(msg, 8000); clear(); }
           }}><Lock size={20} /></button>}
-          {!vaultMode && keys.some((k) => k.startsWith('ms:')) && Capacitor.isNativePlatform() && <button aria-label="Share" onClick={async () => { try { await shareFiles(keys.filter((k) => k.startsWith('ms:'))); } catch (e) { toast((e as Error).message, 4000); } }}><Share2 size={20} /></button>}
           {!vaultMode && keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
           {!vaultMode && dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
@@ -403,14 +405,16 @@ function GroupBar({ g, noPlaylist }: { g: Group; noPlaylist?: boolean }) {
       <div className="flex gap-2">
         <button className="btn btn-primary flex-1" onClick={() => openMedia(next, keys)}><Play size={16} />{done ? 'Continue' : 'Play all'}</button>
         {!noPlaylist && <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>}
+        {!noPlaylist && canShare() && <button aria-label={`Share ${g.title}`} className="btn btn-ghost" onClick={() => void requestShare(keys)}><Share2 size={16} />Share</button>}
       </div>
     </div>
   );
 }
 
-function SelExtras({ keys, onInfo, onCol, onPlay, noCol }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean }) {
+function SelExtras({ keys, onInfo, onCol, onPlay, noCol, noShare }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean; noShare?: boolean }) {
   return <>
     <button aria-label="Play selected" onClick={onPlay}><Play size={20} /></button>
+    {!noShare && canShare() && <button aria-label="Share" className="flex items-center gap-1.5 text-sm" onClick={() => void requestShare(keys)}><Share2 size={20} />Share</button>}
     <button aria-label="Information" onClick={onInfo}><InfoIcon size={20} /></button>
     {!noCol && <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>}
   </>;

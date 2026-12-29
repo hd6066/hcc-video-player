@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Download, Pause, Play, Trash2, Activity, Folder } from 'lucide-react';
+import { Download, Pause, Play, Trash2, Activity, Folder, Share2 } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Progress, Row, Screen, Section, Toggle } from '../ui/ui';
 import { openMedia } from '../ui/MediaViews';
@@ -17,6 +17,7 @@ import { fmtSize, fmtTime, fmtWatched, fileNameFromUrl } from '../lib/util';
 
 import { nav, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
+import { canShare, requestShare } from '../lib/share';
 import { useSettings } from '../settings';
 import { player } from '../engine/player';
 import { useBatterySaver } from '../lib/battery';
@@ -121,6 +122,7 @@ export function Info() {
   ];
   return (
     <Screen title="Video information">
+      {!m.private && canShare() && <button className="btn btn-primary mb-3 w-full" onClick={() => void requestShare([m.key])}><Share2 size={16} />Share</button>}
       <Section>{rows.map(([k, v]) => <Row key={k} title={k} right={<span className="max-w-[60%] truncate text-sm text-muted">{v}</span>} />)}</Section>
       <Section title="Codecs (header scan)">
         {cd ? <>

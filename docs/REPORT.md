@@ -544,3 +544,29 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - It is a card inside the Vault, not a phone notification.
 - No native (Java) change.
 - Tested (web, mocked native plugins): 17 new checks; earlier Vault tests rerun with no failures; TypeScript and build clean. NOT tested on a phone.
+
+### Patch 98: Fingerprint unlock for the encrypted Vault
+- Asked for: "Next" after P97 (the option proposed earlier).
+- Vault settings > Fingerprint > "Unlock with fingerprint". Off by default. Opens the MAIN section only; a second password is always typed.
+- How: one AES key is made in the phone's secure hardware (Android Keystore) that can only be used right after a strong fingerprint check. It seals a copy of the main section's key; the sealed copy is kept in the app's no-backup folder. The key never reaches the web part of the app.
+- Anyone whose fingerprint is saved on the phone can then open the main Vault.
+- Turns itself off: a new fingerprint added on the phone, PIN changed or removed, second password removed (turn it on again if wanted), or the Vault's keys changed.
+- After the "Lock" or "Close video" button the sheet does not open by itself; use the "Use fingerprint" button.
+- Needs Android 11+ and a fingerprint (or face) Android rates as strong. Most face unlocks are not. Not part of backups; after a reinstall, type the PIN and switch it on again.
+- Also fixed: a lock that was still writing playback details could wipe a key opened a moment later. Unlocking now waits for it.
+- Native: new HccVaultBioPlugin.java; HccVaultCrypto.java gained key export / import. CI drops only the fingerprint part (vault-fingerprint) if that file fails to compile.
+- Tested: web with mocked native plugins (28 new checks), Java logic with stand-in Android / Keystore classes (24 checks), TypeScript and build clean, earlier Vault tests rerun. NOT tested on a phone; the real Keystore and fingerprint sheet have not run.
+
+### Patch 99: Share for videos, audio, photos and folders
+- Asked for: share option like Quick Share, WhatsApp, Telegram and others; P98 to be built together with it.
+- Android: opens the system share sheet. Which apps appear (Quick Share, WhatsApp, Telegram, Bluetooth ...) depends on the phone; the app does not pick one.
+- Share buttons: folder cards / grid / list and folder selection, inside a folder ("Share folder"), long-press selection of videos and audio, grouped lists, collections, video player (top bar and More), audio player, video information, photo viewer, photo selection, albums.
+- A folder is sent as its files (the folder itself does not travel). Up to 100 files per share; larger sets are offered in parts. Some apps accept fewer.
+- Files kept only inside the app (added files, downloads) are first copied to the app cache (up to 1 GB at once, progress + Cancel); copies are removed after 6 hours.
+- Stream links are shared as text. Links with login / private headers are not shared.
+- Vault files are not shared: take them out of the Vault first.
+- Not there: a Share button inside the native Android player screen (MKV etc.); share those from the list.
+- Also: the bottom selection bars had lost their bottom padding (icons on the screen edge); fixed.
+- Native: new HccSharePlugin.java (CI drops only `share` if it fails to compile; older builds can then share one kind of phone file, up to 50); update file paths gained cache/share.
+- Tested: web with mocked native plugins (32 checks), Java compile check with stand-in classes and a file-name test, earlier Vault tests rerun. NOT tested on a phone: the real share sheet has not run.
+
