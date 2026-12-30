@@ -87,6 +87,7 @@ const CHECKS = [
   'Vault: backup card shows, Export removes it, the tile shows the date', 'Vault: after Export, type the PIN again and the card is gone',
   'Share: one video to WhatsApp, Telegram or Quick Share arrives and plays', 'Share: a folder (several files) and a photo album arrive complete',
   'Share: the button inside the MKV (native) player sends that video; in portrait the top buttons can be swiped',
+  'Vault share: select a video and a photo inside the Vault, Share, confirm: they arrive and open in WhatsApp / Quick Share; Cancel sends nothing',
   'Vault: fingerprint switch on in Vault settings, leave and come back: the fingerprint opens it', 'Vault: add a new fingerprint on the phone: the Vault asks for the PIN and says fingerprint unlock is off',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;

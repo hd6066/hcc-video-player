@@ -578,3 +578,13 @@ Findings from the recording: (1) 0A9A8343.MP4 and screen-recordings showed the W
 - **Top row:** in portrait the buttons did not all fit (by the sizes in the code) and the last ones would be cut off; the row now scrolls sideways. In landscape it looks as before.
 - Changed: `NativePlayerActivity.java`, `HccMediaStorePlugin.java` (one extra), `lib/share.ts`, `lib/nativePlay.ts`, `lib/mediastore.ts` (type), `screens/SelfTest.tsx`. No new dependencies, no database changes.
 - Tested: type check and web build; share rules in Java (12 cases) and in the web app with a mocked native plugin; the new Java compiled against Android classes with stand-ins for Media3. **Not tested on a phone**, and the full native player could not be compiled here (no Media3 libraries).
+
+## Patch 101: Share from inside the Vault
+- **Where:** the selection bar in Vault videos and audio, the selection bar in Vault photos, and the Vault photo viewer. Outside the Vault nothing changed: hidden files are never shared.
+- **Warning first:** the app you choose gets a readable copy and can keep it; the Vault cannot take it back. Cancel there does nothing at all. The files stay in the Vault.
+- **Temporary copy:** Vault files are decrypted into the app's private cache (`cache/share/private/`), shared through the app's FileProvider, and removed after 30 minutes and at the next app start. While the app is not running nothing can remove them: they stay until the next start (other apps cannot read that folder on their own).
+- **Safety stops:** if the Vault locks while the copy is made, nothing is sent; Cancel stops the copy; if one file fails, nothing is sent and the finished copies are removed. Only files of the open password's section.
+- **Limits:** 20 files and 2 GB per share; free space of at least the file size plus 200 MB.
+- **Not included:** no Share button in the Vault video player or the native player for Vault videos.
+- Changed: `HccSharePlugin.java` (the Vault code is reached by reflection, so the plugin still builds alone), `lib/share.ts`, `ui/ShareHost.tsx`, `screens/Library.tsx`, `screens/Images.tsx`, `screens/SelfTest.tsx`. No new dependencies, no database changes.
+- Tested: type check and web build; Java test against the real Vault encryption code with Android stand-ins (16 checks: exact copy, locked, cancel, clean-up); app screens with a mocked phone layer (18 checks) and a section-isolation check (3); earlier Vault and share tests. **Not tested on a phone.**

@@ -13,8 +13,14 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import android.os.Handler;
+import android.os.Looper;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.UUID;
 import org.json.JSONObject;
@@ -23,6 +29,8 @@ import org.json.JSONObject;
  * Android's share sheet (Quick Share, WhatsApp, Telegram, Bluetooth, e-mail ...) for library files and stream links.
  * Phone files are shared by their MediaStore address. Files that exist only inside the app are first written to
  * cache/share/ (removed after 6 hours) and offered through the app's FileProvider.
+ * Vault files are decrypted into cache/share/private/, and only when the person asks: those copies are removed after
+ * 30 minutes and at the next app start. The Vault code is reached by reflection, so this plugin builds without it.
  */
 @CapacitorPlugin(name = "HccShare")
 public class HccSharePlugin extends Plugin {
@@ -30,21 +38,44 @@ public class HccSharePlugin extends Plugin {
     private static final int MAX_ITEMS = 100;
     private static final long KEEP_MS = 6L * 60 * 60 * 1000;
     private static final String ID = "[0-9a-f-]{36}";
+    private static final String PRIVATE = "private"; // readable copies of Vault files
+    private static final long PRIVATE_KEEP_MS = 30L * 60 * 1000;
+    private static final long FREE_MARGIN = 200L * 1024 * 1024;
+    private static final String VAULT_CRYPTO = "in.hcc.premiumvideoplayer.HccVaultCrypto";
+    private volatile boolean stopCopy = false;
 
     private File root() {
         return new File(getContext().getCacheDir(), "share");
     }
 
+    private File privateRoot() {
+        return new File(root(), PRIVATE);
+    }
+
     @Override
     public void load() {
+        delete(privateRoot()); // a new start of the app: no readable Vault copy is kept
         cleanOld();
     }
 
     private void cleanOld() {
-        File[] dirs = root().listFiles();
+        clean(root(), KEEP_MS);
+        clean(privateRoot(), PRIVATE_KEEP_MS);
+    }
+
+    private static void clean(File base, long keepMs) {
+        File[] dirs = base.listFiles();
         if (dirs == null) return;
-        long limit = System.currentTimeMillis() - KEEP_MS;
-        for (File d : dirs) if (d.lastModified() < limit) delete(d);
+        long limit = System.currentTimeMillis() - keepMs;
+        for (File d : dirs) if (d.lastModified() < limit && !d.getName().equals(PRIVATE)) delete(d);
+    }
+
+    /** A new, empty folder for one file. Vault copies go to their own place with their own short lifetime. */
+    private File newFolder(boolean vault) {
+        final File dir = new File(vault ? privateRoot() : root(), UUID.randomUUID().toString());
+        if (!dir.mkdirs()) return null;
+        if (vault) new Handler(Looper.getMainLooper()).postDelayed(() -> delete(dir), PRIVATE_KEEP_MS);
+        return dir;
     }
 
     private static void delete(File f) {
@@ -75,18 +106,20 @@ public class HccSharePlugin extends Plugin {
     public void shareStage(PluginCall call) {
         try {
             String id = call.getString("id", "");
+            boolean vault = Boolean.TRUE.equals(call.getBoolean("vault", false));
             if (id.isEmpty()) {
                 cleanOld();
-                id = UUID.randomUUID().toString();
-                if (!new File(root(), id).mkdirs()) {
+                File dir = newFolder(vault);
+                if (dir == null) {
                     call.reject("Could not prepare the file (is the storage full?)");
                     return;
                 }
+                id = dir.getName();
             } else if (!id.matches(ID)) {
                 call.reject("Bad id");
                 return;
             }
-            File f = new File(new File(root(), id), safeName(call.getString("name", "file")));
+            File f = new File(new File(vault ? privateRoot() : root(), id), safeName(call.getString("name", "file")));
             try (FileOutputStream out = new FileOutputStream(f, true)) {
                 out.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT));
             }
@@ -95,6 +128,104 @@ public class HccSharePlugin extends Plugin {
             call.resolve(r);
         } catch (Exception e) {
             call.reject("Could not prepare the file: " + e.getMessage());
+        }
+    }
+
+    private static String why(Throwable t) {
+        Throwable c = t instanceof InvocationTargetException && t.getCause() != null ? t.getCause() : t;
+        return c.getMessage() != null ? c.getMessage() : c.getClass().getSimpleName();
+    }
+
+    /** Makes a readable copy of one Vault file for sharing. Encrypted files need the Vault to be open (the key is in memory). */
+    @PluginMethod
+    public void shareStageVault(final PluginCall call) {
+        final String file = call.getString("file", "");
+        final String name = call.getString("name", "file");
+        if (!file.matches("[A-Za-z0-9._-]{1,200}") || file.startsWith(".")) {
+            call.reject("Bad file name");
+            return;
+        }
+        stopCopy = false;
+        // its own thread: a large video takes a while, and shareCancel must still get through
+        new Thread(() -> stageVault(call, file, name)).start();
+    }
+
+    private void stageVault(PluginCall call, String file, String name) {
+        File dir = null;
+        InputStream in = null;
+        try {
+            File src;
+            long size;
+            if (file.endsWith(".hcv")) {
+                Class<?> vault = Class.forName(VAULT_CRYPTO);
+                src = (File) vault.getMethod("fileFor", String.class).invoke(null, file);
+                if (!src.isFile()) throw new IOException("The file is missing from the Vault");
+                size = (Long) vault.getMethod("plainLength", File.class).invoke(null, src);
+                in = (InputStream) vault.getMethod("open", File.class, long.class, long.class).invoke(null, src, 0L, -1L);
+            } else {
+                src = new File(new File(getContext().getFilesDir(), "vault"), file);
+                if (!src.isFile()) throw new IOException("The file is missing from the Vault");
+                size = src.length();
+                in = new FileInputStream(src);
+            }
+            cleanOld();
+            if (getContext().getCacheDir().getUsableSpace() < size + FREE_MARGIN) throw new IOException("Not enough free space to prepare this file");
+            dir = newFolder(true);
+            if (dir == null) throw new IOException("Could not prepare the file");
+            long done = 0;
+            long told = 0;
+            try (FileOutputStream out = new FileOutputStream(new File(dir, safeName(name)))) {
+                byte[] buf = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (stopCopy) throw new IOException("Cancelled");
+                    out.write(buf, 0, n);
+                    done += n;
+                    if (done - told >= 4L * 1024 * 1024) {
+                        told = done;
+                        JSObject p = new JSObject();
+                        p.put("done", done);
+                        p.put("total", size);
+                        notifyListeners("shareProgress", p);
+                    }
+                }
+            }
+            if (done != size) throw new IOException("The file could not be read completely");
+            JSObject r = new JSObject();
+            r.put("id", dir.getName());
+            call.resolve(r);
+        } catch (Throwable t) {
+            if (dir != null) delete(dir);
+            call.reject("Could not prepare the file: " + why(t));
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                    // nothing left to do
+                }
+            }
+        }
+    }
+
+    @PluginMethod
+    public void shareCancel(PluginCall call) {
+        stopCopy = true;
+        call.resolve();
+    }
+
+    /** Removes readable Vault copies that will not be shared after all (cancelled, or the Vault locked meanwhile). */
+    @PluginMethod
+    public void shareDrop(PluginCall call) {
+        try {
+            JSArray ids = call.getArray("ids");
+            for (int n = 0; ids != null && n < ids.length(); n++) {
+                String id = ids.getString(n);
+                if (id.matches(ID)) delete(new File(privateRoot(), id));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not remove the temporary copy");
         }
     }
 
@@ -118,7 +249,7 @@ public class HccSharePlugin extends Plugin {
                 String staged = o.optString("staged", "");
                 if (!staged.isEmpty()) {
                     if (!staged.matches(ID)) continue;
-                    File[] f = new File(root(), staged).listFiles();
+                    File[] f = new File(o.optBoolean("vault", false) ? privateRoot() : root(), staged).listFiles();
                     if (f != null && f.length > 0) uris.add(FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".hccupdate", f[0]));
                 } else {
                     long id = o.optLong("id", -1);

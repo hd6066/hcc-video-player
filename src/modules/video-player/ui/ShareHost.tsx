@@ -12,7 +12,7 @@ export function ShareHost() {
       {busy ? <>
         <p className="mb-2 truncate text-sm">{busy.label}</p>
         <Progress value={busy.pct / 100} />
-        <p className="mt-2 text-xs text-muted">{busy.pct}% · This file is kept inside the app, so a copy is made first.</p>
+        <p className="mt-2 text-xs text-muted">{busy.pct}% · {busy.vault ? 'A temporary readable copy of this Vault file is made first.' : 'This file is kept inside the app, so a copy is made first.'}</p>
         <button className="btn btn-ghost mt-3 w-full" onClick={cancelShare}>Cancel</button>
       </> : parts && <>
         <p className="mb-3 text-xs text-muted">{parts.files.length} files. Up to {SHARE_MAX} go in one share, so send them part by part. Some apps accept fewer at once.</p>

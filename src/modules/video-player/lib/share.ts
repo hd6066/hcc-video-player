@@ -3,16 +3,22 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { db } from '../db';
 import type { MediaItem } from '../types';
 import { resolveBlob } from './files';
+import { currentVaultSection } from './security';
 import { nativeShell } from './mediastore';
 import { toast } from './toast';
 
 /**
  * "Share" for videos, audio, photos and folders. In the Android app this opens the system share sheet (Quick Share, WhatsApp,
- * Telegram ...) through HccSharePlugin.java; in a browser it uses the Web Share API. Vault files are never shared from here.
+ * Telegram ...) through HccSharePlugin.java; in a browser it uses the Web Share API. Vault files are shared only from inside
+ * the open Vault, after the person confirms that the other app gets a readable copy.
  */
-type Part = { kind: string; id: number } | { staged: string };
+type Part = { kind: string; id: number } | { staged: string; vault?: boolean };
 interface SharePlugin {
-  shareStage(o: { id: string; name: string; data: string }): Promise<{ id: string }>;
+  shareStage(o: { id: string; name: string; data: string; vault?: boolean }): Promise<{ id: string }>;
+  shareStageVault(o: { file: string; name: string }): Promise<{ id: string }>;
+  shareCancel(): Promise<void>;
+  shareDrop(o: { ids: string[] }): Promise<void>;
+  addListener(name: 'shareProgress', cb: (e: { done: number; total: number }) => void): Promise<{ remove: () => Promise<void> }>;
   shareSend(o: { items: Part[]; mime: string; title: string }): Promise<void>;
   shareText(o: { text: string; title: string }): Promise<void>;
 }
@@ -20,12 +26,14 @@ const S = registerPlugin<SharePlugin>('HccShare');
 
 export const SHARE_MAX = 100; // files in one go
 const COPY_MAX = 1024 ** 3; // files that exist only inside the app are copied first
+export const VAULT_MAX = 20; // from the Vault: every file needs a readable copy first
+const VAULT_COPY_MAX = 2 * 1024 ** 3;
 const CHUNK = 768 * 1024;
 
 const inNative = () => Capacitor.isNativePlatform();
 export const canShare = () => inNative() || (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
 
-export interface ShareEntry { key: string; name: string; mime: string; size: number; ms?: { kind: string; id: number }; media?: MediaItem }
+export interface ShareEntry { key: string; name: string; mime: string; size: number; ms?: { kind: string; id: number }; media?: MediaItem; vaultFile?: string; secret?: boolean }
 export interface SharePlan { files: ShareEntry[]; links: string[]; vault: number; blocked: number; missing: number }
 
 const withExt = (name: string, ext: string) => (!ext || name.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? name : `${name}.${ext}`);
@@ -33,24 +41,29 @@ const withExt = (name: string, ext: string) => (!ext || name.toLowerCase().endsW
 /** May the native player offer Share for this item? Phone files and plain web links only: never Vault, private or sign-in streams. */
 export const nativeShareable = (m: MediaItem) => !m.private && (m.source === 'mediastore' || (m.source === 'url' && !m.authEnc && /^https?:\/\//i.test(m.url ?? '')));
 
-/** What can be sent for these library keys (videos, audio, photos). */
-export async function planShare(keys: string[]): Promise<SharePlan> {
+/** What can be sent for these library keys (videos, audio, photos). `section` is set only when asked from inside the open Vault:
+ *  files of that section are then included, everything else that is hidden stays out. */
+export async function planShare(keys: string[], section?: 1 | 2): Promise<SharePlan> {
   const uniq = [...new Set(keys)];
   const [media, images] = await Promise.all([db.media.bulkGet(uniq), db.images.bulkGet(uniq)]);
   const plan: SharePlan = { files: [], links: [], vault: 0, blocked: 0, missing: 0 };
   uniq.forEach((key, n) => {
     const m = media[n], i = images[n];
     if (!m && !i) { plan.missing++; return; }
-    if (m ? !!m.private || m.source === 'vault' : !!i!.vault) { plan.vault++; return; }
+    const secret = m ? !!m.private || m.source === 'vault' : !!i!.vault;
+    if (secret && (!section || (m ? m.private : i!.vault) !== section)) { plan.vault++; return; }
+    const row = (m ?? i)!;
+    // a file stored in the Vault is read from there: the phone no longer has (or no longer needs) the original
+    if (secret && row.vaultFile) { plan.files.push({ key, name: withExt(row.name, row.ext), mime: row.mime, size: row.size, vaultFile: row.vaultFile, secret }); return; }
     const ms = /^ms:(video|audio|image):(\d+)$/.exec(key);
-    if (ms) { const row = (m ?? i)!; plan.files.push({ key, name: row.name, mime: row.mime, size: row.size, ms: { kind: ms[1], id: Number(ms[2]) } }); return; }
+    if (ms) { plan.files.push({ key, name: row.name, mime: row.mime, size: row.size, ms: { kind: ms[1], id: Number(ms[2]) }, secret }); return; }
     if (!m) { plan.missing++; return; }
     if (m.source === 'url') {
       // a link that needs a login or private headers is not passed on; neither is a temporary address from another app
       if (!m.authEnc && /^https?:\/\//i.test(m.url ?? '')) plan.links.push(m.url!); else plan.blocked++;
       return;
     }
-    plan.files.push({ key, name: withExt(m.name, m.ext), mime: m.mime, size: m.size, media: m });
+    plan.files.push({ key, name: withExt(m.name, m.ext), mime: m.mime, size: m.size, media: m, secret });
   });
   return plan;
 }
@@ -63,7 +76,7 @@ export function shareMime(files: { mime: string }[]): string {
 }
 
 /* ---------- state shown by ui/ShareHost ---------- */
-export interface ShareState { busy?: { label: string; pct: number }; parts?: { files: ShareEntry[]; title: string } }
+export interface ShareState { busy?: { label: string; pct: number; vault?: boolean }; parts?: { files: ShareEntry[]; title: string } }
 let state: ShareState = {};
 const subs = new Set<() => void>();
 const set = (s: ShareState) => { state = s; subs.forEach((f) => f()); };
@@ -71,7 +84,11 @@ export const useShareState = () => useSyncExternalStore((f) => { subs.add(f); re
 
 let working = false;
 let cancelled = false;
-export function cancelShare() { cancelled = true; set({ parts: state.parts }); }
+export function cancelShare() {
+  cancelled = true;
+  if (inNative() && Capacitor.isPluginAvailable('HccShare')) void S.shareCancel().catch(() => undefined); // stops a long Vault copy
+  set({ parts: state.parts });
+}
 export function closeShareParts() { set({ busy: state.busy }); }
 
 const b64 = (blob: Blob) => new Promise<string>((res, rej) => {
@@ -84,7 +101,8 @@ const b64 = (blob: Blob) => new Promise<string>((res, rej) => {
 const lost = (n: number) => `${n} file(s) could not be opened (add them again, or rescan the phone).`;
 
 /** Android: phone files go by their address, app-only files are copied out piece by piece first. */
-async function sendNative(files: ShareEntry[], title: string) {
+async function sendNative(files: ShareEntry[], title: string, section?: 1 | 2) {
+  if (section && !Capacitor.isPluginAvailable('HccShare')) { toast('Sharing from the Vault needs the new app build.', 5000); return; }
   if (!Capacitor.isPluginAvailable('HccShare')) {
     // older app build: only one kind of phone-scanned file, at most 50
     const kinds = new Set(files.map((f) => f.ms?.kind));
@@ -94,33 +112,54 @@ async function sendNative(files: ShareEntry[], title: string) {
     } else toast('Sharing these together needs the new app build.', 5000);
     return;
   }
-  const copy = files.filter((f) => !f.ms);
+  const copy = files.filter((f) => !f.ms && !f.vaultFile);
   const total = copy.reduce((t, f) => t + f.size, 0);
   if (total > COPY_MAX) { toast('These files are kept inside the app and are over 1 GB together. Share fewer at a time.', 6000); return; }
   const parts: Part[] = [];
-  let done = 0, missing = 0;
-  for (const f of files) {
-    if (cancelled) return;
-    if (f.ms) { parts.push(f.ms); continue; }
-    const blob = await resolveBlob(f.media!);
-    if (!blob) { missing++; continue; }
-    let id = '';
-    for (let at = 0; at === 0 || at < blob.size; at += CHUNK) {
+  const secretCopies: string[] = [];
+  const allBytes = files.reduce((t, f) => t + (f.ms ? 0 : f.size), 0);
+  let done = 0, missing = 0, sent = false;
+  const show = (label: string, extra = 0) => set({ busy: { label, pct: allBytes ? Math.min(99, Math.round(((done + extra) / allBytes) * 100)) : 0, vault: !!section }, parts: state.parts }); // the parts list stays for the next batch
+  let label = '';
+  const progress = files.some((f) => f.vaultFile) ? await S.addListener('shareProgress', (e) => { if (!cancelled) show(label, e.done); }) : null;
+  try {
+    for (const f of files) {
       if (cancelled) return;
-      set({ busy: { label: f.name, pct: total ? Math.min(99, Math.round((done / total) * 100)) : 0 }, parts: state.parts }); // the parts list stays for the next batch
-      const piece = blob.slice(at, at + CHUNK);
-      id = (await S.shareStage({ id, name: f.name, data: await b64(piece) })).id;
-      done += piece.size;
+      if (f.ms) { parts.push(f.ms); continue; }
+      if (f.vaultFile) {
+        label = f.name; show(label);
+        const { id } = await S.shareStageVault({ file: f.vaultFile, name: f.name });
+        secretCopies.push(id);
+        parts.push({ staged: id, vault: true });
+        done += f.size;
+        continue;
+      }
+      const blob = await resolveBlob(f.media!);
+      if (!blob) { missing++; continue; }
+      let id = '';
+      for (let at = 0; at === 0 || at < blob.size; at += CHUNK) {
+        if (cancelled) return;
+        show(f.name);
+        const piece = blob.slice(at, at + CHUNK);
+        id = (await S.shareStage({ id, name: f.name, data: await b64(piece), vault: f.secret })).id;
+        if (at === 0 && f.secret) secretCopies.push(id);
+        done += piece.size;
+      }
+      parts.push({ staged: id, vault: f.secret });
     }
-    parts.push({ staged: id });
+    if (cancelled) return;
+    set({ parts: state.parts });
+    if (missing) toast(lost(missing), 5000);
+    // the Vault locked while the copies were made (app left, screen off): nothing goes out
+    if (section && currentVaultSection() !== section) { toast('The Vault locked, so nothing was shared.', 5000); return; }
+    if (parts.length) { await S.shareSend({ items: parts, mime: shareMime(files), title }); sent = true; }
+  } finally {
+    void progress?.remove();
+    if (!sent && secretCopies.length) await S.shareDrop({ ids: secretCopies }).catch(() => undefined);
   }
-  if (cancelled) return;
-  set({ parts: state.parts });
-  if (missing) toast(lost(missing), 5000);
-  if (parts.length) await S.shareSend({ items: parts, mime: shareMime(files), title });
 }
 
-async function sendWeb(files: ShareEntry[], title: string) {
+async function sendWeb(files: ShareEntry[], title: string, section?: 1 | 2) {
   const out: File[] = [];
   let missing = 0;
   for (const f of files) {
@@ -130,6 +169,7 @@ async function sendWeb(files: ShareEntry[], title: string) {
   }
   if (missing) toast(lost(missing), 5000);
   if (!out.length) return;
+  if (section && currentVaultSection() !== section) { toast('The Vault locked, so nothing was shared.', 5000); return; }
   if (!navigator.canShare?.({ files: out })) { toast('This browser cannot share files. Use the Android app.', 5000); return; }
   await navigator.share({ files: out, title });
 }
@@ -148,20 +188,23 @@ async function guard(job: () => Promise<void>) {
   try { await job(); }
   catch (e) {
     const err = e as Error;
-    if (err.name !== 'AbortError') toast(err.message || 'Could not share', 5000); // AbortError = the person closed the sheet
+    if (err.name !== 'AbortError' && !cancelled) toast(err.message || 'Could not share', 5000); // AbortError = the person closed the sheet
   } finally { working = false; set({ parts: state.parts }); }
 }
 
 /** Send one batch (at most SHARE_MAX files). */
-export function shareBatch(files: ShareEntry[], title: string): Promise<void> {
-  return guard(() => (inNative() ? sendNative(files, title) : sendWeb(files, title)));
+export function shareBatch(files: ShareEntry[], title: string, section?: 1 | 2): Promise<void> {
+  return guard(() => (inNative() ? sendNative(files, title, section) : sendWeb(files, title, section)));
 }
 
-/** Entry point for every Share button. More than SHARE_MAX files are offered in parts. */
-export async function requestShare(keys: string[], title = 'Share'): Promise<void> {
+/** Entry point for every Share button. More than SHARE_MAX files are offered in parts.
+ *  `fromVault` is set by the buttons inside the open Vault. */
+export async function requestShare(keys: string[], title = 'Share', fromVault = false): Promise<void> {
   if (working) return;
   if (!keys.length) { toast('Nothing to share here.'); return; }
-  const plan = await planShare(keys);
+  const section = fromVault ? currentVaultSection() || undefined : undefined;
+  if (fromVault && !section) { toast('Open the Vault first.'); return; }
+  const plan = await planShare(keys, section);
   const notes = [
     plan.vault ? 'Vault files are not shared: take them out of the Vault first.' : '',
     plan.blocked ? 'A protected stream link or temporary file cannot be shared.' : '',
@@ -169,7 +212,15 @@ export async function requestShare(keys: string[], title = 'Share'): Promise<voi
     plan.files.length && plan.links.length ? `${plan.links.length} stream link(s) left out: share links on their own.` : '',
   ].filter(Boolean);
   if (notes.length) toast(notes.join(' '), 6000);
+  if (section) {
+    const n = plan.files.length || plan.links.length;
+    if (!n) return;
+    if (plan.files.length > VAULT_MAX) { toast(`From the Vault, share up to ${VAULT_MAX} files at a time.`, 5000); return; }
+    if (plan.files.reduce((t, f) => t + (f.ms ? 0 : f.size), 0) > VAULT_COPY_MAX) { toast('These files are over 2 GB together. Share fewer at a time.', 5000); return; }
+    const what = plan.files.length ? `${n} file(s)` : `${n} link(s)`;
+    if (!confirm(`Share ${what} from the Vault?\n\nThe app you choose gets a readable copy and can keep it. The Vault cannot take it back. The file(s) also stay in the Vault.`)) return;
+  }
   if (plan.files.length > SHARE_MAX) { set({ parts: { files: plan.files, title } }); return; }
-  if (plan.files.length) await shareBatch(plan.files, title);
+  if (plan.files.length) await shareBatch(plan.files, title, section);
   else if (plan.links.length) await guard(() => sendLinks(plan.links, title));
 }

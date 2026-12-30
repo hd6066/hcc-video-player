@@ -192,7 +192,7 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
         </div>)}
       {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
         <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras noCol={vaultMode} noShare={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+          <SelExtras noCol={vaultMode} fromVault={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           {!vaultMode && <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>}
           {!vaultMode && <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>}
@@ -411,10 +411,10 @@ function GroupBar({ g, noPlaylist }: { g: Group; noPlaylist?: boolean }) {
   );
 }
 
-function SelExtras({ keys, onInfo, onCol, onPlay, noCol, noShare }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean; noShare?: boolean }) {
+function SelExtras({ keys, onInfo, onCol, onPlay, noCol, fromVault }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean; fromVault?: boolean }) {
   return <>
     <button aria-label="Play selected" onClick={onPlay}><Play size={20} /></button>
-    {!noShare && canShare() && <button aria-label="Share" className="flex items-center gap-1.5 text-sm" onClick={() => void requestShare(keys)}><Share2 size={20} />Share</button>}
+    {canShare() && <button aria-label="Share" className="flex items-center gap-1.5 text-sm" onClick={() => void requestShare(keys, 'Share', fromVault)}><Share2 size={20} />Share</button>}
     <button aria-label="Information" onClick={onInfo}><InfoIcon size={20} /></button>
     {!noCol && <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>}
   </>;

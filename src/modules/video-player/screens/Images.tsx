@@ -201,7 +201,7 @@ export function Images() {
               ? [<Unlock size={18} />, 'Move out', async () => { toast(await takeImagesOut(selKeys), 6000); clear(); }, true]
               : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addImagesToVault(selKeys, vs); if (!msg) return; toast(msg, 8000); clear(); }, true],
             ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
-            [<Share2 size={18} />, 'Share', () => { void requestShare(selKeys); }, canShare() && !vaultMode],
+            [<Share2 size={18} />, 'Share', () => { void requestShare(selKeys, 'Share', vaultMode); }, canShare()],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
             [<Trash2 size={18} className="text-red-400" />, vaultMode ? 'Delete' : 'Trash', vaultMode ? doVaultDelete : doTrash, vaultMode || native],
           ].filter((x) => x[3]).map((x, n) => <button key={n} onClick={x[2] as () => void} className="flex min-w-16 shrink-0 flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] active:bg-white/10">{x[0] as React.ReactNode}{x[1] as string}</button>)}
@@ -314,7 +314,7 @@ export function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; sta
         <button aria-label="Favorite" onClick={() => db.images.update(cur.key, { favorite: cur.favorite ? 0 : 1 })} className="rounded-full bg-black/40 p-2"><Heart size={18} className={cur.favorite ? 'fill-red-400 text-red-400' : ''} /></button>
         <button aria-label="Photo info" onClick={() => setInfo(true)} className="rounded-full bg-black/40 p-2"><Info size={18} /></button>
         <button aria-label="Rotate (view only)" onClick={() => setRot((r) => (r + 90) % 360)} className="rounded-full bg-black/40 p-2"><RotateCw size={18} /></button>
-        {!vault && canShare() && <button aria-label="Share" onClick={() => void requestShare([cur.key])} className="rounded-full bg-black/40 p-2"><Share2 size={18} /></button>}
+        {canShare() && <button aria-label="Share" onClick={() => void requestShare([cur.key], 'Share', !!vault)} className="rounded-full bg-black/40 p-2"><Share2 size={18} /></button>}
         {native && <button aria-label="Open with" onClick={() => void openImageExternal(cur.key).catch((e) => toast((e as Error).message))} className="rounded-full bg-black/40 p-2"><ExternalLink size={18} /></button>}
         {native && <button aria-label="Trash" onClick={async () => { if (!confirm('Move this photo to the Trash? Android will ask you to confirm.')) return; try { if (await trashImages([cur.key])) toast('Moved to Trash'); } catch (e) { toast((e as Error).message); } }} className="rounded-full bg-black/40 p-2"><Trash2 size={18} className="text-red-400" /></button>}
       </div>
