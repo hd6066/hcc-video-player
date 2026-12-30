@@ -4,13 +4,15 @@ import { ArrowDownUp, CheckSquare, ChevronLeft, ChevronRight, EyeOff, FolderInpu
 import { db } from '../db';
 import { Empty, Row, Screen, Sheet } from '../ui/ui';
 import { nav, replace, useBackGuard, useKept, useRoute } from '../lib/router';
-import { useSecurity, requestVaultSection } from '../lib/security';
+import { useSecurity } from '../lib/security';
 import { fmtSize } from '../lib/util';
 import { toast } from '../lib/toast';
 import { Capacitor } from '@capacitor/core';
 import { canShare, requestShare } from '../lib/share';
 import { CollectionPicker } from '../ui/SelectionTools';
-import { addImagesToVault, deleteVaultImages, takeImagesOut } from '../lib/vaultMove';
+import { deleteVaultImages, takeImagesOut } from '../lib/vaultMove';
+import { moveToVault } from '../lib/toVault';
+import { MoreButton, openItemMenu } from '../ui/ItemMenu';
 import { dupGroups, HIDDEN_KEY, IMG_FILTERS, hiddenAlbums, matchFilter, moveImages, openImageExternal, renameImage, scanImages, setHiddenAlbums, trashImages, type ImgFilter } from '../lib/images';
 import type { ImageItem } from '../types';
 
@@ -136,18 +138,25 @@ export function Images() {
   const cell = (i: ImageItem, idx: number) => {
     const on = sel.has(i.key);
     const b = bind(() => togglePhoto(i.key), () => setViewer(idx));
+    const more = !selecting && !vaultMode;
+    const menu = () => openItemMenu({
+      kind: 'Photo', name: i.name, sub: `${i.width}x${i.height} · ${fmtSize(i.size)} · ${i.folder}`, images: [i.key],
+      open: { label: 'Open', run: () => setViewer(idx) }, select: () => togglePhoto(i.key),
+    });
     const check = selecting && <span className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border text-[11px] ${on ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/40'}`}>{on ? '✓' : ''}</span>;
     if (view === 'list') return (
       <div key={i.key} {...b} className={`flex items-center gap-3 rounded-xl p-2 ${on ? 'bg-primary/20' : 'active:bg-white/5'}`}>
         <img src={i.thumb} loading="lazy" decoding="async" alt="" className="h-14 w-14 shrink-0 rounded-lg bg-surface2 object-cover" />
         <div className="min-w-0 flex-1"><div className="truncate text-sm">{i.name}</div><div className="truncate text-xs text-muted">{i.width}x{i.height} · {fmtSize(i.size)} · {i.folder}</div></div>
         {!!i.favorite && <Heart size={14} className="fill-red-400 text-red-400" />}{selecting && <span className={on ? 'text-primary' : 'text-muted'}>{on ? '✓' : '○'}</span>}
+        {more && <MoreButton name={i.name} onClick={menu} className="shrink-0 p-2 text-muted" />}
       </div>);
     return (
       <div key={i.key} {...b} className={`relative overflow-hidden bg-surface2 ${view === 'cards' ? 'rounded-2xl' : 'rounded-md'} ${on ? 'ring-2 ring-primary' : ''}`}>
         <img src={i.thumb} loading="lazy" decoding="async" alt={i.name} className={`w-full object-cover ${view === 'cards' ? 'aspect-[4/5]' : 'aspect-square'}`} />
         {view === 'cards' && <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2 pt-6 text-xs"><div className="truncate">{i.name}</div><div className="text-[10px] text-white/70">{i.width}x{i.height} · {fmtSize(i.size)}</div></div>}
         {!!i.favorite && <Heart size={13} className="absolute left-1.5 top-1.5 fill-red-400 text-red-400" />}{check}
+        {more && <MoreButton name={i.name} onClick={menu} size={15} className={`absolute right-1 rounded-full bg-black/60 p-1.5 ${view === 'cards' ? 'top-1' : 'bottom-1'}`} />}
       </div>);
   };
 
@@ -159,7 +168,11 @@ export function Images() {
         return (
           <div key={a.key} {...b} className={`relative overflow-hidden rounded-2xl bg-surface2 ${on ? 'ring-2 ring-primary' : ''}`}>
             <div className="grid aspect-square grid-cols-2 grid-rows-2 gap-0.5">{[0, 1, 2, 3].map((n) => a.items[n] ? <img key={n} src={a.items[n].thumb} loading="lazy" alt="" className="h-full w-full object-cover" /> : <div key={n} className="bg-black/20" />)}</div>
-            {!vaultMode && !selecting && canShare() && <button type="button" aria-label={`Share album ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void requestShare(a.items.map((i) => i.key)); }} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur"><Share2 size={15} /></button>}
+            {!vaultMode && !selecting && canShare() && <button type="button" aria-label={`Share album ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void requestShare(a.items.map((i) => i.key)); }} className="absolute right-12 top-2 rounded-full bg-black/65 p-2 backdrop-blur"><Share2 size={15} /></button>}
+            {!vaultMode && !selecting && <MoreButton name={a.title} size={15} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur" onClick={() => openItemMenu({
+              kind: 'Album', name: a.title, sub: `${a.items.length} photos · ${fmtSize(a.items.reduce((t, x) => t + x.size, 0))}`, images: a.items.map((i) => i.key),
+              open: { label: 'Open album', run: () => setOpenG(a.key) }, select: () => toggleAlbum(a.key),
+            })} />}
             <div className="p-2"><div className="truncate text-sm font-medium">{a.title}</div><div className="text-xs text-muted">{a.items.length} photos · {fmtSize(a.items.reduce((t, x) => t + x.size, 0))}</div></div>
             <button type="button" aria-label={on ? `Deselect ${a.title}` : `Select ${a.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleAlbum(a.key); }} className={`absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold ${on ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/50 text-transparent'}`}>✓</button>
           </div>);
@@ -179,7 +192,10 @@ export function Images() {
       </div>
       {og && <div className="mb-2 flex items-center justify-between">
         <button className="flex items-center gap-1 text-xs text-primary" onClick={() => setOpenG('')}><ChevronLeft size={14} />All groups</button>
-        {!vaultMode && !selecting && canShare() && <button className="chip" onClick={() => void requestShare(og.items.map((i) => i.key))}><Share2 size={14} />Share all ({og.items.length})</button>}
+        {!vaultMode && !selecting && <span className="flex gap-2">
+          {canShare() && <button className="chip" onClick={() => void requestShare(og.items.map((i) => i.key))}><Share2 size={14} />Share all ({og.items.length})</button>}
+          <button className="chip" onClick={() => void moveToVault({ images: og.items.map((i) => i.key) })}><Lock size={14} />All to Vault</button>
+        </span>}
       </div>}
       {filter === 'dup' && base.length > 0 && <div className="mb-3 flex items-center gap-2 rounded-xl bg-surface p-3 text-xs"><span className="flex-1">{dupGroups(visible).length} sets of look-alike photos (same size and pixels). Keep one of each, then trash the rest.</span><button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={() => { const extra = dupGroups(visible).flatMap((g) => [...g].sort((a, b) => (a.lastModified || a.addedAt) - (b.lastModified || b.addedAt)).slice(1)); setPick(true); setSel(new Set(extra.map((x) => x.key))); toast(`${extra.length} extra copies selected (the oldest of each set is kept)`); }}>Select extra copies</button></div>}
       {<div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto">{IMG_FILTERS.filter(([f]) => f === 'all' || (counts.get(f) ?? 0) > 0 || f === filter).map(([f, l]) => <button key={f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs ${filter === f ? 'bg-primary text-white' : 'bg-surface2 text-muted'}`}>{l}{f !== 'all' && <span className="ml-1 opacity-70">{counts.get(f)}</span>}</button>)}</div>}
@@ -192,14 +208,14 @@ export function Images() {
         <div className="no-scrollbar flex gap-1 overflow-x-auto">
           {!selKeys.length && <span className="px-2 py-2 text-xs text-muted">Tap photos or albums to select them</span>}
           {selKeys.length > 0 && [
+            vaultMode
+              ? [<Unlock size={18} />, 'Move out', async () => { toast(await takeImagesOut(selKeys), 6000); clear(); }, true]
+              : [<Lock size={18} />, 'Vault', async () => { if (await moveToVault({ images: selKeys })) clear(); }, true],
             [<Heart size={18} />, 'Favorite', doFav, true],
             [<Info size={18} />, 'Info', () => setSheet('info'), true],
             [<FolderInput size={18} />, 'Move', () => setSheet('move'), native && !vaultMode],
             [<Pencil size={18} />, 'Rename', () => setSheet('rename'), native && !vaultMode && selKeys.length === 1],
             [<ExternalLink size={18} />, 'Open with', () => { void openImageExternal(selKeys[0]).catch((e) => toast((e as Error).message)); }, native && !vaultMode && selKeys.length === 1],
-            vaultMode
-              ? [<Unlock size={18} />, 'Move out', async () => { toast(await takeImagesOut(selKeys), 6000); clear(); }, true]
-              : [<Lock size={18} />, 'Vault', async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addImagesToVault(selKeys, vs); if (!msg) return; toast(msg, 8000); clear(); }, true],
             ...(vaultMode ? [] : [[<Folders size={18} />, 'Collection', () => setColOpen(true), true]]),
             [<Share2 size={18} />, 'Share', () => { void requestShare(selKeys, 'Share', vaultMode); }, canShare()],
             [<EyeOff size={18} />, 'Hide album', doHide, selGroups.size > 0 && group === 'folder'],
@@ -321,6 +337,7 @@ export function Viewer({ list, start, onClose, vault }: { list: ImageItem[]; sta
       <div className="flex flex-1 touch-none items-center justify-center overflow-hidden" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <img key={cur.key} src={cur.url} alt={cur.name} draggable={false} className="max-h-full max-w-full select-none object-contain" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rot}deg)`, transition: 'transform .2s' }} />
       </div>
+      {!vault && chrome && <button onClick={() => { setShow(false); void moveToVault({ images: [cur.key] }); }} className="safe-b absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-black/70 px-5 py-2.5 text-sm font-medium backdrop-blur active:scale-95"><Lock size={16} />Move to Vault</button>}
       {list.length > 1 && chrome && <>
         <button aria-label="Previous photo" onClick={() => go(-1)} disabled={i === 0} className="absolute left-2 top-1/2 rounded-full bg-black/40 p-2 disabled:opacity-30"><ChevronLeft /></button>
         <button aria-label="Next photo" onClick={() => go(1)} disabled={i >= list.length - 1} className="absolute right-2 top-1/2 rounded-full bg-black/40 p-2 disabled:opacity-30"><ChevronRight /></button></>}

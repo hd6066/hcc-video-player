@@ -1,17 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Archive, Check, ChevronRight, Film, Folder, FolderPlus, History as HistoryIcon, Image as ImageIcon, KeyRound, LayoutGrid, List as ListIcon, Lock, Music, Pencil, Play, Plus, Search, Settings as SettingsIcon, Shield, ShieldCheck, TriangleAlert, Unlock } from 'lucide-react';
+import { Archive, ChevronRight, Film, Folder, FolderPlus, History as HistoryIcon, Image as ImageIcon, KeyRound, LayoutGrid, List as ListIcon, Lock, Music, Pencil, Play, Plus, Search, Settings as SettingsIcon, Shield, ShieldCheck, TriangleAlert, Unlock } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow, Unavailable } from '../ui/ui';
 import { PinPad } from '../ui/PinPad';
 import { closeVaultPlayback } from '../engine/player';
 import { VaultSearch } from './VaultSearch';
+import { VaultPicker } from '../ui/VaultPicker';
 import { Thumb } from '../ui/MediaViews';
 import { importPicked, pickFiles } from '../lib/files';
-import { addImagesToVault, addMediaToVault, encryptPlainVault, exportVaultBackup, flushVaultState, folderNameProblem, renameVaultFolder, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
+import { encryptPlainVault, exportVaultBackup, flushVaultState, folderNameProblem, renameVaultFolder, importVaultBackup, pendingOriginals, plainVaultFiles, reconcileOriginals, removePendingOriginals, restoreFromSafe, softHidden, takeImagesOut, takeMediaOut, upgradeSoftHidden, vaultRowCount } from '../lib/vaultMove';
 import { S, V, isEncFile, safeKeysKnown, safeMerge2, safeRefresh, safeRewrap, safeUnlock, useSafe, vaultNativeAvailable, vaultStatus, vaultWhyNot, vlogClear, vlogRead } from '../lib/vault';
 import { hasPin, hasPin2, lockPrivate, removePin2, setPin, setPin2, unlockPrivate, useSecurity, vaultSectionFor, verifyPin, verifyPin2 } from '../lib/security';
-import { nav, q, useRoute } from '../lib/router';
+import { afterPop, nav, q, useRoute } from '../lib/router';
 import { backupDay, backupStatus, clearSnooze, snoozeBackup } from '../lib/vaultReminder';
 import { quietBio, vaultBioEnable, vaultBioOff, vaultBioStatus, type BioState } from '../lib/vaultBio';
 import { fmtSize } from '../lib/util';
@@ -430,80 +431,23 @@ function SettingsView({ c }: { c: Ctx }) {
 
 /* ------------------------------ adding files ------------------------------ */
 
-type AddMode = '' | 'choose' | 'folders' | 'files';
+type AddMode = '' | 'choose' | 'browse';
 
 function AddFlow({ c, mode, setMode }: { c: Ctx; mode: AddMode; setMode: (m: AddMode) => void }) {
-  const { cfg, section, realOk, busy, setBusy } = c;
-  const [fq, setFq] = useState('');
-  const [pickK, setPickK] = useState<Set<string>>(new Set());
-  const [pickF, setPickF] = useState<Set<string>>(new Set());
-  const [pickA, setPickA] = useState<Set<string>>(new Set());
-  const open = useLiveQuery(async () => (mode === 'folders' || mode === 'files' ? { media: await db.media.where('private').equals(0).toArray(), imgs: (await db.images.toArray()).filter((i) => !i.vault) } : null), [mode], null);
-  const tog = (set: Set<string>, fn: (s: Set<string>) => void, k: string) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); fn(n); };
-  const doAdd = async () => {
-    if (!open) return;
-    setBusy(true);
-    const mk = open.media.filter((m) => pickF.has(`${m.kind}|${m.folder}`)).map((m) => m.key);
-    const ik = open.imgs.filter((i) => pickA.has(i.folder)).map((i) => i.key);
-    setMode('');
-    const msgs: string[] = [];
-    try {
-      if (mk.length && section) { const m = await addMediaToVault(mk, section as Sec); if (m) msgs.push(m); }
-      if (ik.length && section) { const m = await addImagesToVault(ik, section as Sec); if (m) msgs.push(m); }
-    } catch (e) { msgs.push((e as Error).message || 'Moving into the Vault failed'); }
-    setBusy(false); setPickF(new Set()); setPickA(new Set());
-    if (msgs.length) toast(msgs.join(' '), 9000);
-  };
-  const addFolders = open ? group(open.media) : [];
-  const addAlbums = open ? group(open.imgs) : [];
-  const nPick = pickF.size + pickA.size;
+  const { section, realOk, busy, setBusy } = c;
   return (<>
     <Sheet open={mode === 'choose'} onClose={() => setMode('')} title="Add to Vault">
       <div className="card divide-y divide-white/5 overflow-hidden">
-        <Row icon={<FolderPlus />} title="Add folders to Vault" sub="Tick whole folders of videos, audio or photos" onClick={() => setMode('folders')} />
-        <Row icon={<Film />} title="Add files from this phone" sub={realOk ? 'Choose single videos or audio files' : 'Needs real Vault storage (Android 11 or newer)'} disabled={!realOk} onClick={() => { setPickK(new Set()); setFq(''); setMode('files'); }} />
+        <Row icon={<FolderPlus />} title="Browse folders and files" sub="Videos, audio and photos by folder, with search and sorting" onClick={() => { const closed = afterPop(); setMode(''); void closed.then(() => setMode('browse')); }} />
         <Row icon={<Plus />} title="Pick with the file manager" sub={realOk ? 'Copies the files in; the original stays where it was' : 'Adds the files privately (copied into app storage)'} disabled={busy} onClick={async () => {
           setMode('');
           const f = await pickFiles(); if (!f.length) return;
           setBusy(true); const r = await importPicked(f, undefined, { private: section as Sec }); setBusy(false);
-          toast(realOk ? `${r.added} copied into the Vault. The ORIGINAL file stays where it was: files chosen through the file picker cannot be deleted by this app. To move a file off the phone use "Add files from this phone" instead.` : `${r.added} added privately (copied into app storage)`, realOk ? 10000 : 4000);
+          toast(realOk ? `${r.added} copied into the Vault. The ORIGINAL file stays where it was: files chosen through the file picker cannot be deleted by this app. To move a file off the phone use "Browse folders and files" instead.` : `${r.added} added privately (copied into app storage)`, realOk ? 10000 : 4000);
         }} />
       </div>
     </Sheet>
-    <Sheet open={mode === 'files'} onClose={() => setMode('')} title="Add files to Vault" tall>
-      {!open ? <p className="text-sm text-muted">Loading…</p> : (() => {
-        const needle = fq.trim().toLowerCase();
-        const all = open.media.filter((m) => m.source === 'mediastore' && (!needle || m.name.toLowerCase().includes(needle) || m.folder.toLowerCase().includes(needle))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-        const shown = all.slice(0, 200);
-        return <>
-          <p className="mb-2 text-xs text-muted">Choose single videos or audio files from your phone. They are copied into the Vault and Android then asks once to delete the originals.</p>
-          <input className="mb-2 w-full rounded-xl bg-surface2 px-3 py-2 text-sm outline-none" placeholder="Search by name or folder" value={fq} onChange={(e) => setFq(e.target.value)} />
-          {all.length === 0 ? <Empty text="No phone files found. Scan the device first." /> : <Section title={`${all.length} file(s)${all.length > shown.length ? `, showing ${shown.length}: type to narrow` : ''}`}>
-            {shown.map((m) => <Row key={m.key} icon={m.kind === 'audio' ? <Music size={18} /> : <Film size={18} />} title={m.name} sub={`${lastSeg(m.folder)} · ${fmtSize(m.size || 0)}`} onClick={() => tog(pickK, setPickK, m.key)} right={<span className={`grid h-6 w-6 place-items-center rounded-md border ${pickK.has(m.key) ? 'border-primary bg-primary' : 'border-white/30'}`}>{pickK.has(m.key) && <Check size={14} />}</span>} />)}
-          </Section>}
-          <button className="btn btn-primary mt-3 w-full" disabled={!pickK.size || busy} onClick={async () => {
-            const ks = [...pickK]; setBusy(true); setMode('');
-            try { const m = await addMediaToVault(ks, section as Sec); if (m) toast(m, 9000); } catch (e) { toast((e as Error).message || 'Moving into the Vault failed', 9000); }
-            setBusy(false); setPickK(new Set());
-          }}><Lock size={16} />{busy ? 'Moving…' : pickK.size ? `Move ${pickK.size} file${pickK.size > 1 ? 's' : ''} to Vault` : 'Select files'}</button>
-        </>;
-      })()}
-    </Sheet>
-    <Sheet open={mode === 'folders'} onClose={() => setMode('')} title="Add to Vault" tall>
-      {!open ? <p className="text-sm text-muted">Loading…</p> : <>
-        <p className="mb-3 text-xs text-muted">Tick whole folders. Everything inside moves to the Vault and disappears from the rest of the app.</p>
-        {realOk && <div className="mb-3 rounded-2xl bg-surface2 p-1"><ToggleRow title="Also remove from Gallery" sub="Recommended. Files are copied into this app's private storage and Android asks once to delete the originals, so no other app can see them. Off = only hidden inside this app." checked={cfg.security.vaultHide} onChange={(v) => patchSettings({ security: { vaultHide: v } })} /></div>}
-        {addFolders.length === 0 && addAlbums.length === 0 && <Empty text="Nothing to add. Scan or add folders first." />}
-        {(['video', 'audio'] as const).map((kd) => { const fl = group(open.media.filter((m) => m.kind === kd)); return fl.length === 0 ? null : (
-          <Section key={kd} title={kd === 'video' ? 'Video folders' : 'Audio folders'}>
-            {fl.map(([f, l]) => <Row key={f} icon={<Folder size={18} />} title={lastSeg(f)} sub={pl(l.length, 'file')} onClick={() => tog(pickF, setPickF, `${kd}|${f}`)} right={<span className={`grid h-6 w-6 place-items-center rounded-md border ${pickF.has(`${kd}|${f}`) ? 'border-primary bg-primary text-white' : 'border-white/20'}`}>{pickF.has(`${kd}|${f}`) && <Check size={14} />}</span>} />)}
-          </Section>); })}
-        {addAlbums.length > 0 && <Section title="Photo albums">
-          {addAlbums.map(([f, l]) => <Row key={f} icon={<ImageIcon size={18} />} title={lastSeg(f)} sub={pl(l.length, 'photo')} onClick={() => tog(pickA, setPickA, f)} right={<span className={`grid h-6 w-6 place-items-center rounded-md border ${pickA.has(f) ? 'border-primary bg-primary text-white' : 'border-white/20'}`}>{pickA.has(f) && <Check size={14} />}</span>} />)}
-        </Section>}
-        <button className="btn btn-primary mt-3 w-full" disabled={!nPick || busy} onClick={() => void doAdd()}><Lock size={16} />{busy ? 'Moving…' : nPick ? `Move ${nPick} folder${nPick > 1 ? 's' : ''} to Vault` : 'Select folders'}</button>
-      </>}
-    </Sheet>
+    {mode === 'browse' && section ? <VaultPicker section={section as Sec} realOk={realOk} busy={busy} setBusy={setBusy} onClose={() => setMode('')} /> : null}
   </>);
 }
 

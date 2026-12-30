@@ -129,7 +129,8 @@ function SleepSheet({ onPick }: { onPick: () => void }) {
 
 function QueueSheet() {
   const st = usePlayer();
-  const items = useLiveQuery(async () => (await db.media.bulkGet(st.queue)).filter(Boolean), [st.queue], []);
+  const inVault = !!st.item?.private;
+  const items = useLiveQuery(async () => (await db.media.bulkGet(st.queue)).filter((m) => !!m && (inVault || !m.private)), [st.queue, inVault], []);
   return (
     <div className="flex flex-col gap-1">
       {items.map((m) => m && (

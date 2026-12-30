@@ -59,6 +59,9 @@ export const replace = (to: string) => {
 export const back = () => { if (history.length <= 1) replace('/'); else history.back(); };
 
 let guardSeq = 0;
+/* Guards in the order they were opened: one Back press closes only the newest one (a folder before the picker around it,
+ * a sheet before the selection under it). */
+const guards: number[] = [];
 /** While `active`, the Back button (hardware or gesture) calls onBack instead of leaving the page: closes sheets, clears selections. */
 /* A guard that closes itself calls history.back(); the guards underneath must not treat that as a user Back press. */
 let selfBack = false;
@@ -70,12 +73,25 @@ export function useBackGuard(active: boolean, onBack: () => void) {
     if (!active) return;
     const id = ++guardSeq; let consumed = false;
     history.pushState({ hccGuard: id }, '', location.href);
-    const onPop = () => { if (selfBack) return; consumed = true; window.removeEventListener('popstate', onPop); cb.current(); };
+    guards.push(id);
+    const drop = () => { const i = guards.indexOf(id); if (i >= 0) guards.splice(i, 1); };
+    // listeners run oldest first, so an older guard still sees the newer one on top and stays open
+    const onPop = () => { if (selfBack || guards[guards.length - 1] !== id) return; consumed = true; window.removeEventListener('popstate', onPop); setTimeout(drop, 0); cb.current(); };
     window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('popstate', onPop);
+      drop();
       if (!consumed && (history.state as { hccGuard?: number } | null)?.hccGuard === id) { selfBack = true; history.back(); }
     };
   }, [active]);
 }
 export const q = encodeURIComponent;
+
+/** A closing sheet (and back()) take a step off the history with history.back(), which lands a moment later.
+ *  Call this BEFORE the change, then await it before opening or navigating anything else. */
+export const afterPop = () => new Promise<void>((resolve) => {
+  let done = false;
+  const fin = () => { if (done) return; done = true; window.removeEventListener('popstate', fin); setTimeout(resolve, 30); };
+  window.addEventListener('popstate', fin);
+  setTimeout(fin, 300);
+});

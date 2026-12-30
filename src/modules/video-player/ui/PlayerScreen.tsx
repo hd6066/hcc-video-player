@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, Camera, Cast, ChevronLeft, ChevronRight, Gauge, GraduationCap, Headphones, Layers, ListVideo, Lock, MoreVertical,
   Maximize, Minimize, Pause, PictureInPicture2, Play, Repeat, Repeat1, RotateCw, ScreenShare, Share2, SkipBack, SkipForward, Sparkles,
-  Subtitles, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity, ListPlus, ChevronsRight, SlidersHorizontal, Music2, Bookmark, Lightbulb, X,
+  Subtitles, ShieldCheck, Timer, Unlock, Volume2, Rewind, FastForward, Sun, Languages, Settings2, Scan, Info, Activity, ListPlus, ChevronsRight, SlidersHorizontal, Music2, Bookmark, Lightbulb, X,
 } from 'lucide-react';
 import { canShare, requestShare } from '../lib/share';
+import { moveToVaultFromPlayer } from '../lib/toVault';
 import type { AspectMode } from '../types';
 import { player, useClock, usePlayer } from '../engine/player';
 import { patchSettings, useSettings } from '../settings';
@@ -216,6 +217,7 @@ function VideoControls() {
     C.pip && (caps.pip || nativePip) && tile('Pop-up player (PiP)', <PictureInPicture2 size={22} />, pip),
     tile(`Repeat mode: ${loopName}`, <Repeat size={22} />, () => player.cycleLoop(), st.loop !== 'off', true),
     shareable && tile('Share', <Share2 size={22} />, share),
+    !!st.key && !st.item?.private && cfg.admin.features.privateFolder && tile('Move to Vault', <ShieldCheck size={22} />, () => { if (st.key) void moveToVaultFromPlayer(st.key, true); }),
     tile('Video information', <Info size={22} />, () => { if (st.key) nav(`/info/${encodeURIComponent(st.key)}`); }),
     tile('Bookmarks', <Bookmark size={22} />, open('marks')),
     C.ab && tile(st.abA == null ? 'A-B repeat' : st.abB == null ? 'A-B repeat: set B' : 'A-B repeat: clear', <Repeat1 size={22} />, () => player.setAB(), st.abA != null, true),

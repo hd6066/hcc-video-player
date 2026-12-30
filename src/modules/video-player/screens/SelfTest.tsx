@@ -89,6 +89,8 @@ const CHECKS = [
   'Share: the button inside the MKV (native) player sends that video; in portrait the top buttons can be swiped',
   'Vault share: select a video and a photo inside the Vault, Share, confirm: they arrive and open in WhatsApp / Quick Share; Cancel sends nothing',
   'Vault: fingerprint switch on in Vault settings, leave and come back: the fingerprint opens it', 'Vault: add a new fingerprint on the phone: the Vault asks for the PIN and says fingerprint unlock is off',
+  'Move to Vault: the 3-dot menu on a video, a song, a photo and a folder moves it; it leaves the Library and the Gallery',
+  'Vault > Add files > Browse folders and files: open a folder, sort, search, preview, tick and move; Back steps one level at a time',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
 const CK = 'hcc.checklist3';

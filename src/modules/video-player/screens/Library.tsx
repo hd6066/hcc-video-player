@@ -8,10 +8,12 @@ import { clearHistory, removeFromHistory, forgetPositions, markWatched } from '.
 import { MediaBrowser, Thumb, openMedia, usePositions } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { importPicked, pickFiles, pickFolder, removeMedia, type ImportProgress } from '../lib/files';
-import { addMediaToVault, takeMediaOut } from '../lib/vaultMove';
+import { takeMediaOut } from '../lib/vaultMove';
+import { moveToVault } from '../lib/toVault';
+import { MoreButton, openItemMenu } from '../ui/ItemMenu';
 import { toast } from '../lib/toast';
 import { fmtTime } from '../lib/util';
-import { requestVaultSection, useSecurity } from '../lib/security';
+import { useSecurity } from '../lib/security';
 import { nav, q, replace, useBackGuard, useKept, useRoute } from '../lib/router';
 import type { Kind, MediaItem } from '../types';
 import { detectCaps, WEB_UNAVAILABLE } from '../lib/caps';
@@ -158,8 +160,11 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
           <button className="btn btn-primary flex-1" onClick={() => openMedia(shown[0], queue)}><Play size={16} />Play all ({shown.length})</button>
           <button className="btn btn-ghost flex-1" onClick={() => { const sh = [...shown].sort(() => Math.random() - 0.5); openMedia(sh[0], sh.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
         </div>)}
-      {folder && !vaultMode && !selecting && items.length > 0 && canShare() && (
-        <button className="btn btn-ghost mb-3 w-full" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} />{search ? 'Share these' : 'Share folder'} ({items.length})</button>)}
+      {folder && !vaultMode && !selecting && items.length > 0 && (
+        <div className="mb-3 flex gap-2">
+          {canShare() && <button className="btn btn-ghost flex-1" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} />{search ? 'Share these' : 'Share folder'} ({items.length})</button>}
+          <button className="btn btn-ghost flex-1" onClick={() => void moveToVault({ media: items.map((m) => m.key) })}><Lock size={16} />{search ? 'Vault these' : 'Folder to Vault'}</button>
+        </div>)}
       {raw === undefined ? <div className="flex flex-col gap-4">{[0, 1, 2].map((i) => <div key={i} className="skeleton aspect-video w-full rounded-3xl" />)}</div> : items.length === 0 ? (
         <Empty text={vaultMode ? 'Nothing here. Add folders from the Vault screen.' : mode === 'all' ? `Library is empty. ${WEB_UNAVAILABLE.autoScan}${caps.directoryPicker ? '' : ' (This browser has no folder picker with persistent access; files are copied into app storage.)'}` : 'Nothing here yet.'} />
       ) : <>
@@ -170,39 +175,34 @@ export function Library({ kind, mode = 'all', title }: { kind?: Kind; mode?: Lis
       </>}
 
       {selecting && mode === 'favorites' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex min-h-[66px] items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras onMoved={clear} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from favorites" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = 0; }); toast(`${keys.length} removed from Favorites`); clear(); }}><Heart size={20} />Remove from favorites</button>
         </div>)}
       {selecting && mode === 'continue' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex min-h-[66px] items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras onMoved={clear} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Mark as watched" className="flex items-center gap-1.5 text-sm" onClick={async () => { await markWatched(keys); toast(`${keys.length} marked as watched`); clear(); }}><CheckCheck size={20} />Watched</button>
           <button aria-label="Remove from continue watching" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await forgetPositions(keys); toast(`${keys.length} removed (they will start from the beginning)`); clear(); }}><Trash2 size={20} />Remove</button>
         </div>)}
       {selecting && mode === 'recent' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex min-h-[66px] items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras onMoved={clear} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>
           <button aria-label="Remove from history" className="flex items-center gap-1.5 text-sm text-red-400" onClick={async () => { await removeFromHistory(keys); toast(`${keys.length} removed from Recently played`); clear(); }}><Trash2 size={20} />Remove from history</button>
         </div>)}
       {selecting && mode !== 'recent' && mode !== 'continue' && mode !== 'favorites' && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
-          <SelExtras noCol={vaultMode} fromVault={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex min-h-[66px] items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+          <SelExtras onMoved={clear} noCol={vaultMode} fromVault={vaultMode} keys={keys} onInfo={() => setInfoOpen(true)} onCol={() => setColOpen(true)} onPlay={() => { const m = (raw ?? []).find((x) => x.key === keys[0]); if (m) { void openMedia(m, keys); clear(); } }} />
           <button aria-label="Favorite" onClick={async () => { await db.media.where('key').anyOf(keys).modify((m) => { m.favorite = m.favorite ? 0 : 1; }); clear(); }}><Heart size={20} /></button>
           {!vaultMode && <button aria-label="Add to playlist" onClick={() => setPl(true)}><ListPlus size={20} /></button>}
           {!vaultMode && <button aria-label="Move to folder" onClick={() => setMoveOpen(true)}><FolderInput size={20} /></button>}
           {vaultMode && <button aria-label="Move out of the Vault" className="flex items-center gap-1.5 text-sm" onClick={async () => { const msg = await takeMediaOut(keys); toast(msg, 6000); clear(); }}><Unlock size={20} />Out</button>}
           {!vaultMode && <button aria-label="Hide folder(s)" onClick={() => { const fs = new Set((raw ?? []).filter((m) => sel.has(m.key)).map((m) => m.folder)); patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...fs])] } }); toast('Folder hidden. Show via Folders → Show hidden'); clear(); }}><EyeOff size={20} /></button>}
-          {!vaultMode && <button aria-label="Move to private" onClick={async () => {
-            if (!cfg.admin.features.privateFolder) return toast('Private folder is disabled by admin');
-            const vs = await requestVaultSection(nav, toast); if (!vs) return;
-            const msg = await addMediaToVault(keys, vs); if (msg) { toast(msg, 8000); clear(); }
-          }}><Lock size={20} /></button>}
           {!vaultMode && keys.length === 1 && keys[0].startsWith('ms:') && Capacitor.isNativePlatform() && <button aria-label="Open in another app" onClick={async () => { try { await openInOtherApp(keys[0]); } catch (e) { toast((e as Error).message, 4000); } }}><ExternalLink size={20} /></button>}
           {keys.length === 1 && <button aria-label="Rename" onClick={() => setRename((raw ?? []).find((m) => m.key === keys[0]) ?? null)}><Pencil size={20} /></button>}
           {!vaultMode && dev.available && keys.some((k) => k.startsWith('ms:')) && <button aria-label="Delete from phone" onClick={async () => {
@@ -361,6 +361,11 @@ function GroupList({ groups, onOpen, view, selecting, selected, onToggleGroup }:
     return <button type="button" aria-label={st === 2 ? `Deselect ${g.title}` : `Select ${g.title}`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onToggleGroup(g.items.map((m) => m.key)); }}
       className={`${cls} flex h-7 w-7 items-center justify-center rounded-full border text-xs font-bold backdrop-blur ${st ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/50 text-transparent'}`}>{st === 2 ? '✓' : st === 1 ? '–' : '✓'}</button>;
   };
+  const more = (g: Group) => !selecting && !g.items[0]?.private;
+  const menu = (g: Group) => openItemMenu({
+    kind: 'Group', name: g.title, sub: `${info(g)}${g.sub ? ` · ${g.sub}` : ''}`, media: g.items.map((m) => m.key),
+    open: { label: 'Open', run: () => onOpen(g.key) }, select: () => onToggleGroup(g.items.map((m) => m.key)),
+  });
   if (view === 'list') return (
     <div className="flex flex-col gap-2">
       {groups.map((g) => (
@@ -372,6 +377,7 @@ function GroupList({ groups, onOpen, view, selecting, selected, onToggleGroup }:
             <div className="mt-0.5 text-xs text-muted">{info(g)}</div>
           </div>
           {tick(g, 'shrink-0')}
+          {more(g) && <MoreButton name={g.title} onClick={() => menu(g)} className="shrink-0 p-1.5 text-muted" />}
         </div>))}
     </div>);
   const big = view === 'cards';
@@ -383,7 +389,8 @@ function GroupList({ groups, onOpen, view, selecting, selected, onToggleGroup }:
             <Thumb m={g.items[0]} bare className={`w-full ${big ? 'aspect-video' : 'aspect-[4/3]'}`} />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/15 to-black/25" />
             {tick(g, 'absolute left-2.5 top-2.5')}
-            <span className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold backdrop-blur"><FolderIcon size={11} />{g.items.length}</span>
+            <span className={`absolute top-3 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold backdrop-blur ${more(g) ? 'right-12' : 'right-2.5'}`}><FolderIcon size={11} />{g.items.length}</span>
+            {more(g) && <MoreButton name={g.title} onClick={() => menu(g)} size={16} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur" />}
             <div className="absolute inset-x-3 bottom-2.5">
               <div className={`line-clamp-2 font-semibold leading-snug drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{g.title}</div>
               <div className="mt-0.5 truncate text-[11px] text-white/75">{info(g)}</div>
@@ -402,18 +409,20 @@ function GroupBar({ g, noPlaylist }: { g: Group; noPlaylist?: boolean }) {
   return (
     <div className="mb-3">
       <p className="mb-2 text-xs text-muted">{g.items.length} items · {done} watched. Auto-play next follows the order shown here.</p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button className="btn btn-primary flex-1" onClick={() => openMedia(next, keys)}><Play size={16} />{done ? 'Continue' : 'Play all'}</button>
         {!noPlaylist && <button className="btn btn-ghost flex-1" onClick={async () => { await db.playlists.add({ name: g.title, keys, createdAt: Date.now() }); toast(`Playlist "${g.title}" saved`); }}><ListPlus size={16} />Save as playlist</button>}
         {!noPlaylist && canShare() && <button aria-label={`Share ${g.title}`} className="btn btn-ghost" onClick={() => void requestShare(keys)}><Share2 size={16} />Share</button>}
+        {!noPlaylist && <button aria-label={`Move ${g.title} to Vault`} className="btn btn-ghost" onClick={() => void moveToVault({ media: keys })}><Lock size={16} />Vault</button>}
       </div>
     </div>
   );
 }
 
-function SelExtras({ keys, onInfo, onCol, onPlay, noCol, fromVault }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean; fromVault?: boolean }) {
+function SelExtras({ keys, onInfo, onCol, onPlay, noCol, fromVault, onMoved }: { keys: string[]; onInfo: () => void; onCol: () => void; onPlay: () => void; noCol?: boolean; fromVault?: boolean; onMoved?: () => void }) {
   return <>
     <button aria-label="Play selected" onClick={onPlay}><Play size={20} /></button>
+    {!fromVault && <button aria-label="Move to Vault" className="flex items-center gap-1.5 text-sm disabled:opacity-40" disabled={!keys.length} onClick={async () => { if (await moveToVault({ media: keys })) onMoved?.(); }}><Lock size={20} />Vault</button>}
     {canShare() && <button aria-label="Share" className="flex items-center gap-1.5 text-sm" onClick={() => void requestShare(keys, 'Share', fromVault)}><Share2 size={20} />Share</button>}
     <button aria-label="Information" onClick={onInfo}><InfoIcon size={20} /></button>
     {!noCol && <button aria-label="Add to Collection" disabled={!keys.length} onClick={onCol}><FolderPlusIcon size={20} /></button>}

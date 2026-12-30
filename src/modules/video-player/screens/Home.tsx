@@ -4,6 +4,7 @@ import { Play, Clock, FilePlus2, FolderPlus, Globe, Heart, History, ListMusic, M
 import { db } from '../db';
 import { Empty, Screen } from '../ui/ui';
 import { Thumb, openMedia, usePositions } from '../ui/MediaViews';
+import { MoreButton, openItemMenu } from '../ui/ItemMenu';
 import { leaveSafeMode, useSafeMode, useThumbProgress } from '../lib/mediastore';
 import { nav } from '../lib/router';
 import { useAddMedia } from './Library';
@@ -13,6 +14,11 @@ import { useSettings } from '../settings';
 import type { MediaItem } from '../types';
 import { fmtSize, fmtTime } from '../lib/util';
 import { autoCheck, type UpdateInfo } from '../lib/update';
+
+const fileMenu = (m: MediaItem, queue: string[]) => openItemMenu({
+  kind: m.kind === 'audio' ? 'Audio' : 'Video', name: m.name, sub: `${fmtSize(m.size)} · ${m.folder || 'No folder'}`, media: [m.key],
+  open: { label: 'Play', run: () => void openMedia(m, queue) },
+});
 
 function Rail({ title, items, to }: { title: string; items: MediaItem[]; to?: string }) {
   const pos = usePositions();
@@ -24,11 +30,14 @@ function Rail({ title, items, to }: { title: string; items: MediaItem[]; to?: st
         {items.map((m) => {
           const p = pos.get(m.key); const f = p && m.duration ? p.position / m.duration : 0;
           return (
-            <button key={m.key} onClick={() => openMedia(m, items.map((x) => x.key))} className="w-44 shrink-0 text-left transition active:scale-[.97]">
+            <div key={m.key} className="relative w-44 shrink-0">
+            <button onClick={() => openMedia(m, items.map((x) => x.key))} className="block w-full text-left transition active:scale-[.97]">
               <div className="relative overflow-hidden rounded-2xl shadow-md shadow-black/40 ring-1 ring-white/5"><Thumb m={m} className="aspect-video w-full" />
                 {f > 0 && <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60"><div className="h-full bg-secondary" style={{ width: `${f * 100}%` }} /></div>}</div>
               <div className="mt-2 line-clamp-2 px-0.5 text-[13px] font-medium leading-snug">{m.name}</div>
-            </button>);
+            </button>
+            <MoreButton name={m.name} onClick={() => fileMenu(m, items.map((x) => x.key))} size={15} className="absolute right-1.5 top-1.5 rounded-full bg-black/65 p-1.5 backdrop-blur" />
+            </div>);
         })}
       </div>
     </section>
@@ -72,7 +81,8 @@ export default function Home() {
       {safeMode && <div className="mb-3 rounded-2xl bg-amber-500/15 px-3 py-2 text-xs text-amber-200">Safe mode: the last start froze, so device scan and thumbnails are paused.<button className="ml-2 rounded-full bg-amber-500/30 px-3 py-1 font-semibold text-white" onClick={() => leaveSafeMode()}>Resume</button></div>}
       {tTotal > 0 && <div className="mb-3 rounded-2xl bg-surface px-3 py-2 text-xs text-muted">Creating video thumbnails… {tDone}/{tTotal}<div className="mt-1.5 h-1 rounded-full bg-surface2"><div className="h-full rounded-full bg-secondary transition-all" style={{ width: `${(tDone / tTotal) * 100}%` }} /></div></div>}
       {resume && rp ? (
-        <button onClick={() => openMedia(resume, cont.map((x) => x.key))} className="card group relative mb-4 block w-full overflow-hidden text-left transition active:scale-[.985]">
+        <div className="relative mb-4">
+        <button onClick={() => openMedia(resume, cont.map((x) => x.key))} className="card group relative block w-full overflow-hidden text-left transition active:scale-[.985]">
           <Thumb m={resume} bare className="aspect-[16/10] w-full" />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/30" />
           <span className="absolute left-3.5 top-3.5 rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-black">Continue watching</span>
@@ -83,6 +93,8 @@ export default function Home() {
           </div>
           {resume.duration > 0 && <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/50"><div className="h-full bg-secondary" style={{ width: `${Math.min(100, (rp.position / resume.duration) * 100)}%` }} /></div>}
         </button>
+        <MoreButton name={resume.name} onClick={() => fileMenu(resume, cont.map((x) => x.key))} className="absolute right-3 top-3 rounded-full bg-black/65 p-2 backdrop-blur" />
+        </div>
       ) : null}
       <button onClick={() => nav('/dashboard')} className="mb-4 flex w-full items-center gap-3 rounded-2xl p-3 text-left active:scale-[0.99]" style={{ background: 'linear-gradient(135deg,#078F70,#0b5e4c)' }}>
         <LayoutDashboard size={22} />

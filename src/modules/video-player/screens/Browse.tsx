@@ -7,8 +7,8 @@ import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
 import { patchSettings, useSettings } from '../settings';
 import { nav, q, useBackGuard, useRoute } from '../lib/router';
 import { findDuplicates, removeMedia } from '../lib/files';
-import { addMediaToVault } from '../lib/vaultMove';
-import { requestVaultSection } from '../lib/security';
+import { moveToVault } from '../lib/toVault';
+import { MoreButton, openItemMenu } from '../ui/ItemMenu';
 import { player, usePlayer } from '../engine/player';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { MediaItem } from '../types';
@@ -63,15 +63,23 @@ export function Folders() {
             };
             const size = items.reduce((a, m) => a + m.size, 0), dur = items.reduce((a, m) => a + (m.duration || 0), 0);
             const hidden = lib.hiddenFolders.includes(f);
+            const name = f.split('/').pop() || f;
+            const menu = () => openItemMenu({
+              kind: 'Folder', name, sub: `${items.length} file${items.length > 1 ? 's' : ''} · ${fmtSize(size)} · ${f}`, media: items.map((m) => m.key),
+              open: { label: 'Open folder', run: () => nav(`/videos?f=${q(f)}`) }, select: () => { setMode(true); toggle(f); },
+              moved: () => { if (hidden) hide(f); },
+              extra: [{ icon: hidden ? <Eye /> : <EyeOff />, label: hidden ? 'Unhide folder' : 'Hide folder', run: () => hide(f) }],
+            });
             if (lib.folderView === 'list') return (
               <div key={f} className={`flex items-center gap-3 rounded-2xl p-3 ${sel.has(f) ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface'}`}>
                 {selecting && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/30">{sel.has(f) && <Check size={14} />}</span>}
                 <button className="flex min-w-0 flex-1 items-center gap-3 text-left" {...gesture}>
                   <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
-                  <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} items · {fmtSize(size)} · {fmtTime(dur)}</div></div>
+                  <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} item{items.length > 1 ? 's' : ''} · {fmtSize(size)} · {fmtTime(dur)}</div></div>
                 </button>
                 {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="p-1" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={18} className="text-secondary" /></button>}
                 {!selecting && <button aria-label={hidden ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{hidden ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
+                {!selecting && <MoreButton name={name} onClick={menu} className="shrink-0 p-1 text-muted" />}
               </div>);
             const big = lib.folderView === 'cards';
             return (
@@ -81,28 +89,29 @@ export function Folders() {
                     {items.slice(0, 4).map((m, i) => <div key={m.key} className={`min-h-0 overflow-hidden ${items.length === 1 ? 'col-span-2 row-span-2' : items.length === 2 ? 'row-span-2' : items.length === 3 && i === 0 ? 'row-span-2' : ''}`}><Thumb m={m} bare className="h-full w-full" /></div>)}
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/20" />
                     {selecting && <span className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel.has(f) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel.has(f) && <Check size={16} />}</span>}
-                    {hidden && <span className={`absolute top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px] ${canShare() && !selecting ? 'right-14' : 'right-3'}`}>Hidden</span>}
+                    {hidden && <span className={`absolute top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px] ${selecting ? 'right-3' : 'left-3'}`}>Hidden</span>}
                     <div className="absolute inset-x-3 bottom-2.5">
                       <div className={`truncate font-semibold drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{f.split('/').pop()}</div>
-                      <div className="mt-0.5 truncate text-[11px] text-white/75">{items.length} files · {fmtSize(size)}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-white/75">{items.length} file{items.length > 1 ? 's' : ''} · {fmtSize(size)}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
                     </div>
                   </div>
                   {big && <div className="truncate px-3.5 py-2 text-[11px] text-muted">{f}</div>}
                 </button>
-                {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur active:scale-90" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} /></button>}
+                {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="absolute right-12 top-2 rounded-full bg-black/65 p-2 backdrop-blur active:scale-90" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={16} /></button>}
+                {!selecting && <MoreButton name={name} onClick={menu} size={16} className="absolute right-2 top-2 rounded-full bg-black/65 p-2 backdrop-blur" />}
               </div>);
           })}
         </div>)}
       <Section title="Tools"><Row title="Find duplicate files" sub="Same content hash, or same name and size" onClick={() => nav('/duplicates')} /></Section>
       {selecting && (
-        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
+        <div className="safe-b fixed inset-x-0 bottom-0 z-[70] flex min-h-[66px] items-center gap-5 overflow-x-auto bg-surface2 px-4 py-3 [&>*]:shrink-0">
           <button aria-label="Play folders" disabled={!files.length} onClick={() => { void openMedia(files[0], keys); off(); }}><Play size={20} /></button>
+          <button aria-label="Move folders to Vault" className="flex items-center gap-1.5 text-sm disabled:opacity-40" disabled={!files.length} onClick={async () => { if (await moveToVault({ media: keys })) off(); }}><Lock size={20} />Vault</button>
           {canShare() && <button aria-label="Share folders" className="flex items-center gap-1.5 text-sm" disabled={!files.length} onClick={() => void requestShare(keys)}><Share2 size={20} />Share</button>}
           <button aria-label="Folder information" disabled={!files.length} onClick={() => setInfo(true)}><InfoIcon size={20} /></button>
           <button aria-label="Move folders" disabled={!files.length} onClick={() => setMv(true)}><FolderInput size={20} /></button>
           <button aria-label="Add to Collection" disabled={!files.length} onClick={() => setCol(true)}><FolderPlus size={20} /></button>
           <button aria-label="Add to playlist" disabled={!files.length} onClick={() => setPl(true)}><ListMusic size={20} /></button>
-          <button aria-label="Move folders to Vault" disabled={!sel.size} onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addMediaToVault(keys, vs); if (!msg) return; toast(msg, 8000); off(); }}><Lock size={20} /></button>
           <button aria-label="Hide folders" disabled={!sel.size} onClick={() => { patchSettings({ library: { hiddenFolders: [...new Set([...lib.hiddenFolders, ...sel])] } }); toast(`${sel.size} folder(s) hidden. See them under "Hidden folders" at the top of this screen`, 5000); off(); }}><EyeOff size={20} /></button>
         </div>)}
       <SelectionInfo open={info} onClose={() => setInfo(false)} items={files} />
@@ -115,7 +124,7 @@ export function Folders() {
 
 export function Playlists() {
   const lists = useLiveQuery(() => db.playlists.toArray(), [], []);
-  const media = useLiveQuery(() => db.media.toArray(), [], [] as MediaItem[]);
+  const media = useLiveQuery(() => db.media.where('private').equals(0).toArray(), [], [] as MediaItem[]);
   const dur = useMemo(() => new Map(media.map((m) => [m.key, m.duration || 0])), [media]);
   const byKey = useMemo(() => new Map(media.map((m) => [m.key, m])), [media]);
   const [open, setOpen] = useState(false);
@@ -132,7 +141,7 @@ export function Playlists() {
                   {its.slice(0, 4).map((m, i) => <div key={m.key} className={`min-h-0 overflow-hidden ${its.length === 1 ? 'col-span-2 row-span-2' : its.length === 2 || (its.length === 3 && i === 0) ? 'row-span-2' : ''}`}><Thumb m={m} bare className="h-full w-full" /></div>)}
                   {its.length === 0 && <div className="col-span-2 row-span-2 flex items-center justify-center text-secondary"><ListMusic size={24} /></div>}
                 </div>
-                <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{p.name}</div><div className="text-xs text-muted">{p.keys.length} items · {fmtTime(p.keys.reduce((t, k) => t + (dur.get(k) ?? 0), 0))}</div></div>
+                <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{p.name}</div><div className="text-xs text-muted">{its.length} items · {fmtTime(p.keys.reduce((t, k) => t + (dur.get(k) ?? 0), 0))}</div></div>
               </button>
               <button aria-label={`Play ${p.name}`} disabled={!its.length} onClick={() => openMedia(its[0], its.map((m) => m.key))} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary disabled:opacity-30 active:scale-90"><Play size={16} className="ml-0.5 fill-white" /></button>
             </div>);
@@ -213,11 +222,12 @@ export function PlaylistDetail() {
 
 export function QueueScreen() {
   const st = usePlayer();
-  const items = useLiveQuery(async () => (await db.media.bulkGet(st.queue)).filter(Boolean) as MediaItem[], [st.queue], [] as MediaItem[]);
+  const inVault = !!st.item?.private;
+  const items = useLiveQuery(async () => ((await db.media.bulkGet(st.queue)).filter(Boolean) as MediaItem[]).filter((m) => inVault || !m.private), [st.queue, inVault], [] as MediaItem[]);
   return (
     <Screen title="Queue">
       {items.length === 0 ? <Empty text="Queue is empty." /> : (
-        <MediaBrowser items={items} view="list" selecting={false} selected={new Set()} onToggle={() => 0} onLongPress={() => 0} queue={st.queue} />)}
+        <MediaBrowser items={items} view="list" selecting={false} selected={new Set()} onToggle={() => 0} onLongPress={() => 0} queue={st.queue} noSelect />)}
       {items.length > 0 && <button className="btn btn-ghost mt-3 w-full" onClick={() => { player.setQueue(st.key ? [st.key] : []); toast('Queue cleared'); }}>Clear queue</button>}
     </Screen>
   );
@@ -251,7 +261,7 @@ function HiddenFolders({ names, groups, unhide }: { names: string[]; groups: [st
             <div className="min-w-0 flex-1"><div className="truncate text-sm">{f}</div><div className="text-xs text-muted">{count(f)} files</div></div>
             <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => nav(`/videos?f=${q(f)}`)}>Open</button>
             <button className="btn btn-ghost !px-3 !py-1.5 text-xs" onClick={() => unhide(f)}>Unhide</button>
-            <button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={async () => { const vs = await requestVaultSection(nav, toast); if (!vs) return; const msg = await addMediaToVault((groups.find(([g]) => g === f)?.[1] ?? []).map((m) => m.key), vs); if (!msg) return; unhide(f); toast(msg, 8000); }}><Lock size={12} /> Vault</button>
+            <button className="btn btn-primary !px-3 !py-1.5 text-xs" onClick={async () => { if (await moveToVault({ media: (groups.find(([g]) => g === f)?.[1] ?? []).map((m) => m.key) })) unhide(f); }}><Lock size={12} /> Vault</button>
           </div>))}
         <p className="px-1 text-[11px] text-muted">Hidden folders are only hidden in the Videos and Folders screens. For real privacy use the Vault: it needs a PIN and removes the files from every list in the app.</p>
       </div>}

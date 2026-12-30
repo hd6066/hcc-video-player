@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Music, Pause, Play, Repeat, Repeat1, Share2, Shuffle, SkipBack, SkipForward, Timer, Video, X } from 'lucide-react';
+import { ChevronDown, Music, Pause, Play, Repeat, Repeat1, Share2, ShieldCheck, Shuffle, SkipBack, SkipForward, Timer, Video, X } from 'lucide-react';
 import { player, useClock, usePlayer } from '../engine/player';
 import { fmtTime } from '../lib/util';
 import { back, nav } from '../lib/router';
@@ -9,6 +9,7 @@ import { patchSettings, useSettings } from '../settings';
 import { EQ_FREQS, EQ_PRESETS } from '../engine/audioFx';
 import { toast } from '../lib/toast';
 import { canShare, requestShare } from '../lib/share';
+import { moveToVaultFromPlayer } from '../lib/toVault';
 
 export function Visualizer() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -46,6 +47,7 @@ export function AudioPlayerScreen() {
   const [fx, setFx] = useState(false);
   const [sleep, setSleep] = useState(false);
   const it = st.item!;
+  const vaultOn = useSettings().admin.features.privateFolder;
   const seek = (e: React.ChangeEvent<HTMLInputElement>) => player.seek(Number(e.target.value));
   return (
     <div className="safe-t safe-b fixed inset-0 z-50 flex flex-col bg-bg px-6 py-4">
@@ -70,11 +72,12 @@ export function AudioPlayerScreen() {
           <button aria-label="Next" onClick={() => player.next()}><SkipForward size={28} /></button>
           <button aria-label="Shuffle queue" onClick={() => { const q = [...st.queue].sort(() => Math.random() - 0.5); player.setQueue(q); toast('Queue shuffled'); }} className="text-muted"><Shuffle /></button>
         </div>
-        <div className="mt-4 flex justify-center gap-3">
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
           <button className="chip" onClick={() => setFx(true)}>Equalizer</button>
           <button className="chip" onClick={() => setSleep(true)}><Timer size={14} />{st.sleepAt || st.sleepEnd ? 'Timer on' : 'Sleep'}</button>
           <button className="chip" onClick={() => nav('/queue')}>Queue</button>
           {!it.private && canShare() && <button className="chip" onClick={() => { if (st.key) void requestShare([st.key]); }}><Share2 size={14} />Share</button>}
+          {!it.private && vaultOn && <button className="chip" onClick={() => { if (st.key) void moveToVaultFromPlayer(st.key, false); }}><ShieldCheck size={14} />Vault</button>}
         </div>
       </div>
       <Sheet open={fx} onClose={() => setFx(false)} title="Equalizer"><Eq /></Sheet>

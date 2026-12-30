@@ -4,6 +4,7 @@ import { Check, FolderPlus, Folders, ListMusic, Pencil, Play, Plus, Shuffle, Tra
 import { db } from '../db';
 import { Empty, Screen, Sheet } from '../ui/ui';
 import { openMedia } from '../ui/MediaViews';
+import { MoreButton, openItemMenu } from '../ui/ItemMenu';
 import { canShare, requestShare } from '../lib/share';
 import { nav, useBackGuard, useRoute } from '../lib/router';
 import { toast } from '../lib/toast';
@@ -43,7 +44,8 @@ export function SmartList({ id }: { id: string }) {
         <button className="btn btn-ghost" onClick={() => { const r = [...items].sort(() => Math.random() - 0.5); openMedia(r[0], r.map((m) => m.key)); }}><Shuffle size={16} />Shuffle</button>
         <button className="btn btn-ghost col-span-2" onClick={async () => { const n = `${def.label} ${new Date().toLocaleDateString()}`; await db.playlists.add({ name: n, keys, createdAt: Date.now() }); toast(`Saved as playlist "${n}"`); }}><ListMusic size={16} />Save as playlist</button></div>}
       {items.length === 0 ? <Empty text="Nothing matches right now." /> : <div className="flex flex-col gap-2">{items.slice(0, 300).map((m) => (
-        <button key={m.key} onClick={() => openMedia(m, keys)} className="flex items-center gap-2 rounded-2xl bg-surface p-3 text-left text-sm"><span className="min-w-0 flex-1 truncate">{m.name}</span><span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : fmtSize(m.size)}</span></button>))}</div>}
+        <div key={m.key} className="flex items-center rounded-2xl bg-surface"><button onClick={() => openMedia(m, keys)} className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-surface p-3 text-left text-sm"><span className="min-w-0 flex-1 truncate">{m.name}</span><span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : fmtSize(m.size)}</span></button>
+          <MoreButton name={m.name} size={16} className="mr-1 shrink-0 p-2 text-muted" onClick={() => openItemMenu({ kind: m.kind === 'audio' ? 'Audio' : 'Video', name: m.name, sub: `${fmtSize(m.size)} · ${m.folder || 'No folder'}`, media: [m.key], open: { label: 'Play', run: () => void openMedia(m, keys) } })} /></div>))}</div>}
     </Screen>
   );
 }
@@ -119,13 +121,15 @@ export function CollectionDetail({ id }: { id: number }) {
         <div className="mb-3 grid grid-cols-4 gap-1.5">{photos.map((p) => (
           <div key={p.key} className="relative aspect-square overflow-hidden rounded-xl bg-surface2">
             <button aria-label={`Open ${p.name}`} className="h-full w-full" onClick={() => nav(`/images?q=${encodeURIComponent(p.name)}`)}><img src={p.thumb} alt={p.name} loading="lazy" className="h-full w-full object-cover" /></button>
-            <button aria-label="Remove photo from collection" className="absolute right-1 top-1 rounded-full bg-black/60 p-1" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== p.key) })}><X size={12} /></button></div>))}</div></>}
+            <button aria-label="Remove photo from collection" className="absolute right-1 top-1 rounded-full bg-black/60 p-1" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== p.key) })}><X size={12} /></button>
+            <MoreButton name={p.name} size={13} className="absolute bottom-1 right-1 rounded-full bg-black/60 p-1" onClick={() => openItemMenu({ kind: 'Photo', name: p.name, sub: `${fmtSize(p.size)} · ${p.folder}`, images: [p.key] })} /></div>))}</div></>}
       {files.length > 0 && <><div className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Files</div>
         <div className="flex flex-col gap-2">{files.map((m) => (
           <div key={m.key} className="flex items-center gap-2 rounded-2xl bg-surface p-3 text-sm">
             <button className="min-w-0 flex-1 truncate text-left" onClick={() => openMedia(m, files.map((f) => f.key))}>{m.name}</button>
             <span className="text-xs text-muted">{m.duration ? fmtTime(m.duration) : ''}</span>
-            <button aria-label="Remove from collection" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== m.key) })}><X size={16} className="text-muted" /></button></div>))}</div></>}
+            <button aria-label="Remove from collection" onClick={() => db.collections.update(id, { keys: col.keys.filter((k) => k !== m.key) })}><X size={16} className="text-muted" /></button>
+            <MoreButton name={m.name} size={16} className="shrink-0 text-muted" onClick={() => openItemMenu({ kind: m.kind === 'audio' ? 'Audio' : 'Video', name: m.name, sub: `${fmtSize(m.size)} · ${m.folder || 'No folder'}`, media: [m.key], open: { label: 'Play', run: () => void openMedia(m, files.map((f) => f.key)) } })} /></div>))}</div></>}
       {files.length === 0 && photos.length === 0 && pls.length === 0 && <Empty icon={<Folders size={44} />} text="Empty collection. Add videos or playlists with the buttons above." />}
       <Sheet open={adding !== null} onClose={() => setAdding(null)} title={adding === 'files' ? 'Add videos' : 'Add playlists'} tall>
         {adding === 'files' && <div className="relative mb-3"><Search size={16} className="absolute left-3 top-3 text-muted" /><input className="input pl-9" placeholder="Search library…" value={find} onChange={(e) => setFind(e.target.value)} /></div>}

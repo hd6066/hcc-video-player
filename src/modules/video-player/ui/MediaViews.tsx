@@ -11,6 +11,7 @@ import { nav, useKept } from '../lib/router';
 import { requestThumb } from '../lib/mediastore';
 import { Capacitor } from '@capacitor/core';
 import { isEncFile, vaultThumbUrl } from '../lib/vault';
+import { MoreButton, openItemMenu } from './ItemMenu';
 
 export async function openMedia(m: MediaItem, queue: string[]) {
   if (await shouldUseNative(m) && (await playNative(m, queue))) return; // MKV/TS/FLV on Android: native Media3 screen
@@ -146,6 +147,7 @@ export function usePositions() {
 export interface BrowserProps {
   items: MediaItem[]; view: 'grid' | 'list' | 'cards'; selecting: boolean; selected: Set<string>;
   onToggle: (k: string) => void; onLongPress: (k: string) => void; queue: string[];
+  noSelect?: boolean; // screens without multi-select (the queue)
 }
 
 const PAGE = 60;
@@ -166,7 +168,7 @@ function usePaged<T extends { key: string }>(all: T[]) {
   return { shown, sentinel: all.length > limit ? <div ref={end} className="col-span-full h-8 text-center text-xs text-muted">{limit} of {all.length}</div> : null };
 }
 
-export function MediaBrowser({ items: allItems, view, selecting, selected, onToggle, onLongPress, queue }: BrowserProps) {
+export function MediaBrowser({ items: allItems, view, selecting, selected, onToggle, onLongPress, queue, noSelect }: BrowserProps) {
   const { shown: items, sentinel } = usePaged(allItems);
   const pos = usePositions();
   const timer = useRef<number>();
@@ -185,6 +187,12 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
   });
   const prog = (m: MediaItem) => { const p = pos.get(m.key); return p && !p.completed && m.duration ? p.position / m.duration : 0; };
   const sel = (m: MediaItem) => selected.has(m.key);
+  // the three-dot menu (Move to Vault, Share...) is offered for files outside the Vault, one at a time
+  const more = (m: MediaItem) => !selecting && !m.private;
+  const menu = (m: MediaItem) => openItemMenu({
+    kind: m.kind === 'audio' ? 'Audio' : 'Video', name: m.name, sub: `${fmtSize(m.size)} · ${m.folder || 'No folder'}`, media: [m.key],
+    open: { label: 'Play', run: () => void openMedia(m, queue) }, select: noSelect ? undefined : () => onLongPress(m.key),
+  });
 
   if (view === 'cards') {
     const q = (m: MediaItem) => (m.kind === 'video' && m.height ? (Math.min(m.width, m.height) >= 2000 ? '4K' : Math.min(m.width, m.height) >= 1000 ? 'FHD' : Math.min(m.width, m.height) >= 700 ? 'HD' : '') : '');
@@ -193,7 +201,8 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
         {items.map((m) => {
           const p = pos.get(m.key); const done = !!p?.completed; const fresh = Date.now() - m.addedAt < 3 * 86_400_000 && !p;
           return (
-            <button key={m.key} {...handlers(m)} className={`group relative overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+            <div key={m.key} className="relative">
+            <button {...handlers(m)} className={`group relative block w-full overflow-hidden rounded-3xl bg-surface text-left shadow-lg shadow-black/40 transition active:scale-[.985] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
               <div className="relative">
                 <Thumb m={m} bare className="aspect-video w-full" />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30" />
@@ -203,7 +212,7 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
                   {done && <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-secondary backdrop-blur">Watched</span>}
                 </div>
                 {selecting ? <span className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel(m) && <Check size={16} />}</span>
-                  : m.favorite ? <Heart size={18} className="absolute right-3 top-3 fill-secondary text-secondary" /> : null}
+                  : m.favorite ? <Heart size={18} className={`absolute top-4 fill-secondary text-secondary ${more(m) ? 'right-14' : 'right-3'}`} /> : null}
                 <span className="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-full bg-primary/90 opacity-95 shadow-lg"><Play size={18} className="ml-0.5 fill-white" /></span>
                 <div className="absolute inset-x-3 bottom-3 pr-14">
                   <div className="line-clamp-2 text-sm font-semibold leading-snug drop-shadow">{m.name}</div>
@@ -215,6 +224,8 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
               </div>
               <div className="truncate px-3.5 py-2 text-[11px] text-muted">{m.folder || 'No folder'}</div>
             </button>
+            {more(m) && <MoreButton name={m.name} onClick={() => menu(m)} className="absolute right-2.5 top-2.5 rounded-full bg-black/65 p-2 backdrop-blur" />}
+            </div>
           );
         })}
         {sentinel}
@@ -225,13 +236,16 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
     return (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
         {items.map((m) => (
-          <button key={m.key} {...handlers(m)} className={`relative overflow-hidden rounded-2xl bg-surface text-left transition active:scale-[.98] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+          <div key={m.key} className="relative min-w-0">
+          <button {...handlers(m)} className={`relative block h-full w-full overflow-hidden rounded-2xl bg-surface text-left transition active:scale-[.98] ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
             <Thumb m={m} className="aspect-video" />
             {prog(m) > 0 && <div className="absolute inset-x-0 bottom-[52px] h-1 bg-black/50"><div className="h-full bg-secondary" style={{ width: `${prog(m) * 100}%` }} /></div>}
             {selecting && <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary' : 'bg-black/60'}`}>{sel(m) && <Check size={14} />}</span>}
             {m.favorite ? <Heart size={14} className="absolute right-2 top-2 fill-secondary text-secondary" /> : null}
-            <div className="p-2.5"><div className="truncate text-xs font-medium">{m.name}</div><div className="mt-0.5 text-[10px] text-muted">{fmtSize(m.size)}{m.height ? ` · ${m.height}p` : ''}</div></div>
+            <div className={`p-2.5 ${more(m) ? 'pr-8' : ''}`}><div className="truncate text-xs font-medium">{m.name}</div><div className="mt-0.5 text-[10px] text-muted">{fmtSize(m.size)}{m.height ? ` · ${m.height}p` : ''}</div></div>
           </button>
+          {more(m) && <MoreButton name={m.name} onClick={() => menu(m)} size={17} className="absolute bottom-1.5 right-0 p-2 text-white/80" />}
+          </div>
         ))}
         {sentinel}
       </div>
@@ -240,7 +254,8 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
   return (
     <div className="flex flex-col gap-2">
       {items.map((m) => (
-        <button key={m.key} {...handlers(m)} className={`flex items-center gap-3 rounded-2xl bg-surface p-2 text-left active:bg-surface2 ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+        <div key={m.key} className={`flex items-center rounded-2xl bg-surface ${sel(m) ? 'ring-2 ring-secondary' : ''}`}>
+        <button {...handlers(m)} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-2 text-left active:bg-surface2">
           <Thumb m={m} className="h-16 w-28 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">{m.name}</div>
@@ -248,8 +263,10 @@ export function MediaBrowser({ items: allItems, view, selecting, selected, onTog
             {prog(m) > 0 && <div className="mt-1.5 h-1 rounded bg-surface2"><div className="h-full rounded bg-secondary" style={{ width: `${prog(m) * 100}%` }} /></div>}
           </div>
           {selecting ? <span className={`mr-1 flex h-6 w-6 items-center justify-center rounded-full ${sel(m) ? 'bg-secondary' : 'bg-surface2'}`}>{sel(m) && <Check size={14} />}</span>
-            : m.favorite ? <Heart size={14} className="fill-secondary text-secondary" /> : <Play size={16} className="text-muted" />}
+            : m.favorite ? <Heart size={14} className="fill-secondary text-secondary" /> : more(m) ? null : <Play size={16} className="text-muted" />}
         </button>
+        {more(m) && <MoreButton name={m.name} onClick={() => menu(m)} className="mr-1 shrink-0 rounded-full p-2.5 text-muted" />}
+        </div>
       ))}
       {sentinel}
     </div>
