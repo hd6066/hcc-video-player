@@ -1,6 +1,7 @@
 import { recordHistory } from '../lib/history';
+import { importSidecars } from '../lib/autoSubs';
 import { getHccBridge } from '../integration/hccBridge';
-import { startBackground, stopBackground, onBackgroundAction } from '../lib/nativePip';
+import { setMediaKeys, startBackground, stopBackground } from '../lib/nativePip';
 import { makeNativeLoader, useNativeHttp } from '../lib/nativeLoader';
 import { useSyncExternalStore } from 'react';
 import { db } from '../db';
@@ -95,15 +96,17 @@ class Player {
     cancelAnimationFrame(this.abRaf);
   }
 
-  private bgSub = false;
+  /** Tells Android what is playing, so earbud / headset buttons reach this app. A Vault file's name is not sent. */
+  syncMediaKeys() {
+    const it = this.state.item;
+    if (this.state.key && it) setMediaKeys(true, it.private ? 'HCC Player' : it.name, !this.video.paused && !this.video.ended);
+    else setMediaKeys(false);
+  }
+
   private bind(v: HTMLVideoElement) {
-    if (!this.bgSub) {
-      this.bgSub = true;
-      onBackgroundAction((a) => { if (a === 'toggle') this.toggle(); else if (a === 'next') this.next(); else if (a === 'prev') this.prev(); });
-    }
     const s = () => this.state;
-    v.addEventListener('play', () => { this.set({ playing: true, ended: false }); this.fx?.resume(); if (getSettings().playback.backgroundAudio && this.state.item) startBackground(this.state.item.name); });
-    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); if (getSettings().playback.backgroundAudio && this.state.item && !this.video.ended) startBackground(this.state.item.name, false); else stopBackground(); });
+    v.addEventListener('play', () => { this.set({ playing: true, ended: false }); this.fx?.resume(); this.syncMediaKeys(); if (getSettings().playback.backgroundAudio && this.state.item) startBackground(this.state.item.name); });
+    v.addEventListener('pause', () => { this.set({ playing: false }); void this.savePos(true); this.syncMediaKeys(); if (getSettings().playback.backgroundAudio && this.state.item && !this.video.ended) startBackground(this.state.item.name, false); else stopBackground(); });
     v.addEventListener('waiting', () => this.set({ buffering: true }));
     v.addEventListener('playing', () => { this.set({ buffering: false, error: null }); this.retries = 0; this.measureFps(); this.abLoop(); });
     v.addEventListener('canplay', () => this.set({ buffering: false }));
@@ -301,6 +304,7 @@ class Player {
 
     this.pendingStart = opts.startAt ?? (s.playback.resume && pos && !pos.completed && pos.position > 5 && (!item.duration || pos.position < item.duration - 8) ? pos.position : null);
     await this.loadSubs(key, pv?.subId);
+    if (token !== this.openToken) return;
     try {
       if (type === 'hls') await this.attachHls(v, url, headers);
       else if (type === 'dash') await this.attachDash(v, url, headers);
@@ -378,6 +382,7 @@ class Player {
   close() {
     void this.savePos(true);
     stopBackground();
+    setMediaKeys(false);
     this.openToken++;
     this.video.pause();
     this.destroyEngines();
@@ -455,6 +460,9 @@ class Player {
 
   /* ---------- subtitles ---------- */
   async loadSubs(key: string, preferred?: string | null) {
+    const token = this.openToken;
+    await importSidecars(key); // subtitle files found next to the video on the phone
+    if (token !== this.openToken) return;
     const rows = await db.subs.where('key').equals(key).toArray();
     const subs: SubInfo[] = rows.map((r) => ({ id: `db:${r.id}`, name: r.name, lang: r.lang }));
     this.set({ subs, subId: null, cues: [], embText: '' });

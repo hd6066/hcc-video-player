@@ -11,6 +11,8 @@ import { WEB_UNAVAILABLE, audioSupport, codecMatrix, containerSupport, detectCap
 import { nativePlayerAvailable } from '../lib/nativePlay';
 import { nativeShell } from '../lib/mediastore';
 import { toast } from '../lib/toast';
+import { findSidecars } from '../lib/autoSubs';
+import { S } from '../lib/vault';
 import { APP_BUILD } from '../lib/update';
 import type { AspectMode } from '../types';
 import { SelfTest } from './SelfTest';
@@ -105,6 +107,12 @@ function PlaybackSettings() {
       <Section title="Visible player controls">
         <ControlToggles />
       </Section>
+      <Section title="Headphones and buttons">
+        {isNativePlatform()
+          ? <ToggleRow title="Pause when headphones disconnect" sub="Earphones, earbuds or a Bluetooth speaker: playback stops instead of moving to the phone speaker" checked={p.pauseOnUnplug} onChange={(v) => set({ pauseOnUnplug: v })} />
+          : <Unavailable title="Pause when headphones disconnect" why="A web page is not told when headphones are unplugged. It works in the Android app." />}
+        <div className="px-4 py-3 text-xs text-muted">Keyboard: Space or K play/pause · ← → seek · J L 10 s · ↑ ↓ volume · M mute · N P next/previous · [ ] speed. Earbud, headset and remote play/pause and next/previous buttons work too.</div>
+      </Section>
       <Section title="Background">
         {isNativePlatform()
           ? <ToggleRow title="Keep playing in background" sub="Android foreground service with a notification, so audio continues when you leave the app or turn the screen off" checked={p.backgroundAudio} onChange={(v) => set({ backgroundAudio: v })} />
@@ -163,6 +171,26 @@ function AudioSettings() {
   );
 }
 
+/** Phone only: files like Lecture.srt next to Lecture.mp4. Android 11+ shows them to an app only with All files access. */
+function SidecarSettings({ on, shownByDefault, set }: { on: boolean; shownByDefault: boolean; set: (v: boolean) => void }) {
+  const [access, setAccess] = useState<boolean | null | undefined>(undefined);
+  useEffect(() => {
+    const check = () => { if (!document.hidden) void findSidecars([]).then((r) => setAccess(r.allowed)); };
+    check();
+    document.addEventListener('visibilitychange', check); // the user comes back from the Android page
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
+  const ask = () => { S.vaultRequestAccess().catch(() => toast('Open Android Settings > Apps > HCC Player > All files access', 6000)); };
+  return (
+    <Section title="Subtitle files on this phone">
+      <ToggleRow title="Load files next to a video" sub="Lecture.srt or Lecture.hi.srt beside Lecture.mp4, or in a Subs folder" checked={on} onChange={set} disabled={access === null} />
+      {access === null && <Row title="Not in this build" sub="This app build cannot look for subtitle files. Use the Sub+ button in the player." />}
+      {access === false && on && <Row title="Allow All files access" sub="Needed to see subtitle files. Tap, then switch it on for this app." onClick={ask} />}
+      {access === true && on && <Row title="All files access is on" sub={shownByDefault ? 'Matching files load by themselves' : 'Subtitles are off by default, so the native player does not load them'} />}
+    </Section>
+  );
+}
+
 function SubtitleSettings() {
   const s = useSettings().subtitle;
   const set = (x: Partial<typeof s>) => patchSettings({ subtitle: x });
@@ -179,11 +207,12 @@ function SubtitleSettings() {
         <ToggleRow title="Outline" checked={s.outline} onChange={(v) => set({ outline: v })} />
         <SelectRow title="Font" value={s.font} options={[{ v: 'system-ui', l: 'System' }, { v: 'serif', l: 'Serif' }, { v: 'monospace', l: 'Mono' }]} onChange={(v) => set({ font: v })} />
       </Section>
+      {isNativePlatform() && <SidecarSettings on={s.autoDetect} shownByDefault={s.enabled} set={(v) => set({ autoDetect: v })} />}
       <div className="card mb-4 p-6 text-center"><span className="whitespace-pre-line rounded-md px-2 py-1 font-medium" style={{ fontSize: s.size, color: s.color, background: `${s.bg}${Math.round(s.bgOpacity * 255).toString(16).padStart(2, '0')}`, textShadow: s.outline ? `0 0 3px ${s.outlineColor},0 0 3px ${s.outlineColor}` : 'none', fontFamily: s.font }}>Preview subtitle text{'\n'}पूर्वावलोकन</span></div>
       <Section title="Format support">
         <Row title="SRT, VTT" sub="Full text and timing" /><Row title="ASS / SSA" sub="Text and timing only; styling and positioning are not rendered" />
         <Row title="Embedded tracks" sub="Listed when the browser exposes them (HLS/WebVTT, some MP4). Embedded ASS in MKV needs the native engine." />
-        <Row title="Auto-detect" sub="Subtitle files with the same name next to a video are matched when you add a folder or select files together" />
+        <Row title="Auto-detect" sub="Subtitle files with the same name next to a video are matched. On a phone this needs All files access; in a browser, add the folder or select the files together" />
       </Section>
     </Screen>
   );

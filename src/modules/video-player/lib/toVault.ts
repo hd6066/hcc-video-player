@@ -43,3 +43,12 @@ export async function moveToVaultFromPlayer(key: string, sheetWasOpen: boolean):
   await left;
   await moveToVault({ media: [key] });
 }
+
+/** "Move to Vault" pressed inside the native player. If the web player route is underneath, it is left first because the file
+ *  may disappear from the phone. Returns true when it left that route. */
+export async function moveToVaultFromNative(key: string): Promise<boolean> {
+  const onPlayer = location.hash.startsWith('#/play');
+  if (onPlayer) { const left = afterPop(); player.close(); back(); await left; }
+  await moveToVault({ media: [key] });
+  return onPlayer;
+}

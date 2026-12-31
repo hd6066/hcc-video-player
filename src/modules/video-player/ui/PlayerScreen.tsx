@@ -79,6 +79,15 @@ function VideoControls() {
   }, [cfg.playback.orientation, st.vid, st.item?.kind, st.audioOnly]);
 
   const flash = (h: Hud) => { setHud(h); clearTimeout(hudT.current); hudT.current = window.setTimeout(() => setHud(null), 700); };
+  // keyboard / earbud buttons (lib/playerKeys): show what they did on this screen
+  const keyFs = useRef<() => void>(() => 0);
+  useEffect(() => {
+    const show = (e: Event) => { e.preventDefault(); flash((e as CustomEvent<Hud>).detail); };
+    const full = () => keyFs.current();
+    window.addEventListener('hcc:keyhud', show);
+    window.addEventListener('hcc:keyfs', full);
+    return () => { window.removeEventListener('hcc:keyhud', show); window.removeEventListener('hcc:keyfs', full); };
+  }, []);
 
   /* ---------------- gestures ---------------- */
   const g = cfg.gestures;
@@ -194,6 +203,7 @@ function VideoControls() {
   };
 
   const C = cfg.controls;
+  keyFs.current = () => { void toggleFs(); };
   const dim = show && !pipOn ? 'opacity-100' : 'invisible opacity-0';
   const loopIcon = st.loop === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />;
   const ic = (on: boolean) => `rounded-full p-2.5 transition active:scale-90 ${on ? 'bg-primary' : 'bg-white/10'}`;
@@ -382,7 +392,7 @@ function ErrorView() {
       <p className="max-w-sm text-sm text-muted">{e.detail}</p>
       <div className="flex gap-2">
         {e.relink && st.item && <button className="btn btn-primary" onClick={async () => { const { relinkFile } = await import('../lib/files'); if (await relinkFile(st.item!)) player.retry(); }}>Locate file</button>}
-        {nativeOk && st.item && canPlayNative(st.item) && <button className="btn btn-primary" onClick={async () => { if (await playNative(st.item!)) back(); }}>Play with native player</button>}
+        {nativeOk && st.item && canPlayNative(st.item) && <button className="btn btn-primary" onClick={async () => { if ((await playNative(st.item!)) === true) back(); }}>Play with native player</button>}
         {e.retry && <button className="btn btn-primary" onClick={() => player.retry()}>Retry</button>}
         <button className="btn btn-ghost" onClick={back}>Back</button>
       </div>

@@ -25,7 +25,8 @@ export function parseYouTube(input: string): YtRef | null {
 export const isYouTubeUrl = (s: string) => !!parseYouTube(s);
 
 export function embedUrl(r: YtRef): string {
-  const p = new URLSearchParams({ playsinline: '1', rel: '0', modestbranding: '1', origin: location.origin });
+  // enablejsapi: lets the app pause the video when headphones are unplugged
+  const p = new URLSearchParams({ playsinline: '1', rel: '0', modestbranding: '1', enablejsapi: '1', origin: location.origin });
   if (r.start) p.set('start', String(r.start));
   if (r.video) { if (r.list) p.set('list', r.list); return `https://www.youtube-nocookie.com/embed/${r.video}?${p}`; }
   p.set('listType', 'playlist'); p.set('list', r.list as string);

@@ -34,6 +34,17 @@ export function setAutoPip(enabled: boolean, w: number, h: number, playing = tru
   if (Capacitor.isNativePlatform()) void P.setAutoPip({ enabled, w: w || 16, h: h || 9, playing }).catch(() => 0);
 }
 
+let keysHeld = false;
+let keysOn = false;
+/** Earbud / Bluetooth / headset buttons: Android only delivers them to an app that holds a media session. */
+export function setMediaKeys(active: boolean, title = '', playing = false) {
+  if (!Capacitor.isNativePlatform() || (active && keysHeld) || (!active && !keysOn)) return;
+  keysOn = active;
+  void P.mediaKeys?.({ active, title, playing })?.catch(() => 0);
+}
+/** While the native player is on screen it has its own session: the web player's one stays off. */
+export function holdMediaKeys(on: boolean) { if (on) setMediaKeys(false); keysHeld = on; }
+
 let bg = false;
 export function startBackground(title: string, playing = true) {
   if (!Capacitor.isNativePlatform()) return;

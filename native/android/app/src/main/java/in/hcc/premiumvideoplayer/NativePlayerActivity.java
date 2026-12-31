@@ -315,6 +315,9 @@ public class NativePlayerActivity extends Activity {
     private TextView skipBtn;
     private TextView shareChip;
     private String shareOk = ""; // one '1' / '0' per queue entry, decided by the app (Vault and private videos are '0')
+    private TextView vaultChip;
+    private String vaultOk = ""; // one '1' / '0' per queue entry: may this video be moved into the Vault from here
+    private int vaultAsk = -1;   // entry the user asked to move; the app asks the PIN and moves it after this screen closes
     private int loopMode = 0;
     private boolean muted = false;
     private boolean hSeek = false;
@@ -353,6 +356,9 @@ public class NativePlayerActivity extends Activity {
         shareChip = chip("Share", v -> shareCurrent());
         shareChip.setVisibility(View.GONE); // shown by onItemChanged() for videos that may leave the app
         row.addView(shareChip, cp);
+        vaultChip = chip("Move to Vault", v -> askVault());
+        vaultChip.setVisibility(View.GONE); // shown by onItemChanged()
+        row.addView(vaultChip, cp);
         row.addView(chip("\u25C0 Frame", v -> stepFrame(-1)), cp);
         row.addView(chip("Frame \u25B6", v -> stepFrame(1)), cp);
         loopChip = chip("Loop: off", v -> {
@@ -487,6 +493,20 @@ public class NativePlayerActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Could not open the share list", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    static boolean mayVault(String ok, int i) {
+        return ok != null && i >= 0 && i < ok.length() && ok.charAt(i) == '1';
+    }
+
+    /** Closes the player (saving the position as usual) and hands the choice back to the app. */
+    private void askVault() {
+        if (player == null) return;
+        int i = player.getCurrentMediaItemIndex();
+        if (!mayVault(vaultOk, i)) return;
+        vaultAsk = i;
+        player.pause();
+        finishWithResult();
     }
 
     private void showInfo() {
@@ -989,6 +1009,7 @@ public class NativePlayerActivity extends Activity {
         int idx = player.getCurrentMediaItemIndex();
         curIdx = idx;
         if (shareChip != null) shareChip.setVisibility(shareKind(idx) != null ? View.VISIBLE : View.GONE);
+        if (vaultChip != null) vaultChip.setVisibility(mayVault(vaultOk, idx) ? View.VISIBLE : View.GONE);
         Float sv = speedByIdx.get(idx);
         float target = sv != null ? sv.floatValue() : speeds[defSpIdx];
         int best = defSpIdx;
@@ -1659,7 +1680,10 @@ public class NativePlayerActivity extends Activity {
                 @Override public void onPlay() { if (player != null) player.play(); }
                 @Override public void onPause() { if (player != null) player.pause(); }
                 @Override public void onSkipToNext() { if (player != null) player.seekToNextMediaItem(); }
-                @Override public void onSkipToPrevious() { if (player != null) player.seekToPreviousMediaItem(); }
+                @Override public void onSkipToPrevious() { if (player != null) runKey("prev"); }
+                @Override public void onFastForward() { runKey("forward"); }
+                @Override public void onRewind() { runKey("rewind"); }
+                @Override public void onStop() { if (player != null) player.pause(); }
                 @Override public void onSeekTo(long p) { if (player != null) player.seekTo(p); }
             });
             msession.setActive(true);
@@ -1676,7 +1700,8 @@ public class NativePlayerActivity extends Activity {
             try {
                 boolean pl = player.isPlaying();
                 long acts = android.media.session.PlaybackState.ACTION_PLAY | android.media.session.PlaybackState.ACTION_PAUSE | android.media.session.PlaybackState.ACTION_PLAY_PAUSE
-                    | android.media.session.PlaybackState.ACTION_SEEK_TO | android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT | android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+                    | android.media.session.PlaybackState.ACTION_SEEK_TO | android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT | android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    | android.media.session.PlaybackState.ACTION_FAST_FORWARD | android.media.session.PlaybackState.ACTION_REWIND | android.media.session.PlaybackState.ACTION_STOP;
                 msession.setPlaybackState(new android.media.session.PlaybackState.Builder().setActions(acts)
                     .setState(pl ? android.media.session.PlaybackState.STATE_PLAYING : android.media.session.PlaybackState.STATE_PAUSED, player.getCurrentPosition(), pl ? player.getPlaybackParameters().speed : 0f).build());
                 CharSequence t = player.getMediaMetadata().title;
@@ -1697,6 +1722,8 @@ public class NativePlayerActivity extends Activity {
         bgAudio = getIntent().getBooleanExtra("bgAudio", false);
         shareOk = getIntent().getStringExtra("shareOk");
         if (shareOk == null) shareOk = "";
+        vaultOk = getIntent().getStringExtra("vaultOk");
+        if (vaultOk == null) vaultOk = "";
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new PlayerView(this);
         view.setShowSubtitleButton(true);
@@ -1749,6 +1776,7 @@ public class NativePlayerActivity extends Activity {
         }
         player = new ExoPlayer.Builder(this, rf)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(ds))
+            .setHandleAudioBecomingNoisy(getIntent().getBooleanExtra("pauseOnUnplug", true))
             .build();
         view.setPlayer(player);
         applySubStyle(in.getStringExtra("subStyle"));
@@ -1764,6 +1792,11 @@ public class NativePlayerActivity extends Activity {
             @Override
             public void onIsPlayingChanged(boolean playing) {
                 updateBgService(playing);
+            }
+
+            @Override
+            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) showHud("Headphones disconnected: paused");
             }
 
             @Override
@@ -1903,13 +1936,96 @@ public class NativePlayerActivity extends Activity {
         }
         r.putExtra("ended", ended);
         r.putExtra("error", error);
+        if (vaultAsk >= 0) r.putExtra("vaultIndex", vaultAsk);
         setResult(RESULT_OK, r);
         finish();
     }
 
+    private long lockBackAt = 0L;
+
     @Override
     public void onBackPressed() {
+        // screen controls locked: one accidental Back does nothing, two in a row leave the player
+        if (locked && android.os.SystemClock.elapsedRealtime() - lockBackAt >= 2000L) {
+            lockBackAt = android.os.SystemClock.elapsedRealtime();
+            showHud("Screen is locked. Press back again to leave");
+            return;
+        }
         finishWithResult();
+    }
+
+    /** Keyboard, earbud, headset and remote buttons. They work while the touch screen is locked too. */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (player != null && !inPipMode && !finishing && !(getCurrentFocus() instanceof android.widget.EditText)) {
+            android.view.InputDevice d = e.getDevice();
+            boolean typing = d != null && d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+            String cmd = e.isCtrlPressed() || e.isAltPressed() || e.isMetaPressed() ? null : HccKeys.command(e.getKeyCode(), typing);
+            if (cmd != null) {
+                if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && (e.getRepeatCount() == 0 || HccKeys.repeats(cmd))) runKey(cmd);
+                return true; // the key release is taken too, so a highlighted button is not pressed as well
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private void runKey(String cmd) {
+        if (player == null) return;
+        if ("toggle".equals(cmd)) setPlaying(!(player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED));
+        else if ("play".equals(cmd)) setPlaying(true);
+        else if ("pause".equals(cmd)) setPlaying(false);
+        else if ("next".equals(cmd)) {
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem(); else showHud("End of queue");
+        } else if ("prev".equals(cmd)) {
+            if (player.getCurrentPosition() > 3000 || !player.hasPreviousMediaItem()) player.seekTo(0L); else player.seekToPreviousMediaItem();
+        } else if ("forward".equals(cmd)) keySeek(seekStepMs);
+        else if ("rewind".equals(cmd)) keySeek(-seekStepMs);
+        else if ("forward10".equals(cmd)) keySeek(10000L);
+        else if ("back10".equals(cmd)) keySeek(-10000L);
+        else if ("volUp".equals(cmd)) keyVolume(AudioManager.ADJUST_RAISE);
+        else if ("volDown".equals(cmd)) keyVolume(AudioManager.ADJUST_LOWER);
+        else if ("mute".equals(cmd)) {
+            if (muteChip != null) {
+                muteChip.performClick();
+                showHud(muted ? "Muted" : "Sound on");
+            }
+        } else if ("faster".equals(cmd)) keySpeed(1);
+        else if ("slower".equals(cmd)) keySpeed(-1);
+    }
+
+    private void setPlaying(boolean on) {
+        if (on) {
+            if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(0L);
+            player.play();
+        } else {
+            player.pause();
+        }
+        showHud(on ? "Play" : "Paused");
+    }
+
+    private void keySeek(long by) {
+        long to = Math.max(0L, player.getCurrentPosition() + by);
+        if (player.getDuration() > 0) to = Math.min(player.getDuration(), to);
+        player.seekTo(to);
+        showHud(by > 0 ? "\u00BB " + (by / 1000) + " s" : (-by / 1000) + " s \u00AB");
+    }
+
+    private void keyVolume(int direction) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+        int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        showHud("Volume " + Math.round(100f * am.getStreamVolume(AudioManager.STREAM_MUSIC) / max) + "%");
+    }
+
+    private void keySpeed(int dir) {
+        spIdx = Math.max(0, Math.min(speeds.length - 1, spIdx + dir));
+        player.setPlaybackParameters(new PlaybackParameters(speeds[spIdx]));
+        int ci = player.getCurrentMediaItemIndex();
+        speedByIdx.put(ci, speeds[spIdx]);
+        speedChanged.add(ci);
+        if (speedChip != null) speedChip.setText(speeds[spIdx] + "x");
+        showHud(speeds[spIdx] + "x");
     }
 
     /** Home pressed while the video plays: shrink into Picture-in-Picture instead of stopping. */

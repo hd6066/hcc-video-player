@@ -13,14 +13,14 @@ export interface Settings {
   playback: {
     defaultSpeed: number; resume: boolean; autoPlayNext: boolean; loop: 'off' | 'one' | 'all'; seekStep: number;
     aspect: AspectMode; orientation: 'auto' | 'landscape' | 'portrait' | 'sensor'; fps: number; autoSkipIntro: boolean;
-    perVideo: boolean; controlsTimeout: number; decoder: 'auto' | 'hw' | 'sw'; backgroundAudio: boolean; autoPip: boolean; nativeFallback: boolean; engine: 'native' | 'auto' | 'web';
+    perVideo: boolean; controlsTimeout: number; decoder: 'auto' | 'hw' | 'sw'; backgroundAudio: boolean; autoPip: boolean; nativeFallback: boolean; engine: 'native' | 'auto' | 'web'; pauseOnUnplug: boolean;
   };
   controls: { frameStep: boolean; ab: boolean; speed: boolean; pip: boolean; aspect: boolean; rotate: boolean; sleep: boolean; cast: boolean; capture: boolean };
   gestures: {
     enabled: boolean; sensitivity: number; leftVertical: GestureAction; rightVertical: GestureAction;
     horizontal: 'seek' | 'none'; doubleTapSide: 'seek' | 'none'; doubleTapCenter: 'playpause' | 'none'; pinchZoom: boolean;
   };
-  subtitle: { enabled: boolean; lang: string; size: number; color: string; bg: string; bgOpacity: number; outline: boolean; outlineColor: string; bottom: number; font: string };
+  subtitle: { enabled: boolean; lang: string; size: number; color: string; bg: string; bgOpacity: number; outline: boolean; outlineColor: string; bottom: number; font: string; autoDetect: boolean };
   audio: { volume: number; boost: number; eqEnabled: boolean; eq: number[]; bass: number; effectsOnStreams: boolean };
   streaming: { bufferSeconds: number; retries: number };
   security: { pinHash: string; pinSalt: string; pin2Hash: string; pin2Salt: string; appLock: boolean; lockAfterMin: number; privateMode: boolean; biometric: boolean; vaultHide: boolean; backupRemindDays: number };
@@ -31,7 +31,7 @@ export interface Settings {
     role: Role; storageLimitMB: number;
     features: { ai: boolean; edu: boolean; downloads: boolean; streaming: boolean; privateFolder: boolean; compare: boolean };
   };
-  library: { view: 'grid' | 'list' | 'cards'; folderView: 'list' | 'grid' | 'cards'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean; groupBy: GroupMode; keepHistory: boolean; recentLimit: number; recentDays: number };
+  library: { view: 'grid' | 'list' | 'cards'; folderView: 'list' | 'grid' | 'cards'; sort: 'name' | 'date' | 'duration' | 'size'; dir: 'asc' | 'desc'; hiddenFolders: string[]; pinnedFolders: string[]; importMode: 'auto' | 'copy' | 'link'; showHidden: boolean; autoScan: boolean; groupBy: GroupMode; keepHistory: boolean; recentLimit: number; recentDays: number };
   profile: ProfileName;
   batterySaver: 'auto' | 'on' | 'off';
   autoResumeDownloads: boolean;
@@ -41,14 +41,14 @@ export const DEFAULTS: Settings = {
   theme: { mode: 'amoled', primary: '#078F70', secondary: '#10B981', surface: '#1C1E23' },
   playback: {
     defaultSpeed: 1, resume: true, autoPlayNext: true, loop: 'off', seekStep: 10, aspect: 'fit', orientation: 'auto',
-    fps: 30, autoSkipIntro: false, perVideo: true, controlsTimeout: 3500, decoder: 'auto', backgroundAudio: true, autoPip: true, nativeFallback: true, engine: 'native',
+    fps: 30, autoSkipIntro: false, perVideo: true, controlsTimeout: 3500, decoder: 'auto', backgroundAudio: true, autoPip: true, nativeFallback: true, engine: 'native', pauseOnUnplug: true,
   },
   controls: { frameStep: true, ab: true, speed: true, pip: true, aspect: true, rotate: true, sleep: true, cast: true, capture: true },
   gestures: {
     enabled: true, sensitivity: 1, leftVertical: 'brightness', rightVertical: 'volume', horizontal: 'seek',
     doubleTapSide: 'seek', doubleTapCenter: 'playpause', pinchZoom: true,
   },
-  subtitle: { enabled: true, lang: 'en', size: 22, color: '#FFFFFF', bg: '#000000', bgOpacity: 0.5, outline: true, outlineColor: '#000000', bottom: 12, font: 'system-ui' },
+  subtitle: { enabled: true, lang: 'en', size: 22, color: '#FFFFFF', bg: '#000000', bgOpacity: 0.5, outline: true, outlineColor: '#000000', bottom: 12, font: 'system-ui', autoDetect: true },
   audio: { volume: 1, boost: 1, eqEnabled: false, eq: [0, 0, 0, 0, 0], bass: 0, effectsOnStreams: false },
   streaming: { bufferSeconds: 30, retries: 4 },
   security: { pinHash: '', pinSalt: '', pin2Hash: '', pin2Salt: '', appLock: false, lockAfterMin: 1, privateMode: false, biometric: false, vaultHide: true, backupRemindDays: 7 },
@@ -59,7 +59,7 @@ export const DEFAULTS: Settings = {
     role: 'admin', storageLimitMB: 0,
     features: { ai: true, edu: true, downloads: true, streaming: true, privateFolder: true, compare: true },
   },
-  library: { view: 'grid', folderView: 'cards', sort: 'date', dir: 'desc', hiddenFolders: [], importMode: 'auto', showHidden: false, autoScan: true, groupBy: 'name', keepHistory: true, recentLimit: 100, recentDays: 0 },
+  library: { view: 'grid', folderView: 'cards', sort: 'date', dir: 'desc', hiddenFolders: [], pinnedFolders: [], importMode: 'auto', showHidden: false, autoScan: true, groupBy: 'name', keepHistory: true, recentLimit: 100, recentDays: 0 },
   profile: 'movie',
   batterySaver: 'auto',
   autoResumeDownloads: true,

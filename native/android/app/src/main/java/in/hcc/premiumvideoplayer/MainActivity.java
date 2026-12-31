@@ -84,6 +84,17 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Earbud / headset / keyboard media buttons while the app is on screen: give them to the web player. */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        String cmd = HccKeys.media(e.getKeyCode());
+        if (cmd != null && HccMediaKeys.active()) {
+            if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && (e.getRepeatCount() == 0 || HccKeys.repeats(cmd))) HccMediaStorePlugin.dispatchBgAction(cmd);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     /** Home / recents pressed while a video plays: go to Picture-in-Picture if the user enabled it. */
     @Override
     public void onUserLeaveHint() {

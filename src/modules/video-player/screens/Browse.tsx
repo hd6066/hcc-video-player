@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus, Lock, Share2 } from 'lucide-react';
+import { Copy, Eye, EyeOff, Folder, ListMusic, Pencil, Play, Plus, Trash2, Shuffle, X, Search, Check, ArrowUpDown, ListChecks, Info as InfoIcon, FolderInput, FolderPlus, Lock, Share2, Pin, PinOff } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Screen, Section, Sheet, ToggleRow } from '../ui/ui';
 import { MediaBrowser, Thumb, openMedia } from '../ui/MediaViews';
@@ -15,6 +15,7 @@ import type { MediaItem } from '../types';
 import { SelectionInfo, CollectionPicker } from '../ui/SelectionTools';
 import { MoveSheet, PlaylistPicker } from './Library';
 import { toast } from '../lib/toast';
+import { isPinned, togglePin } from '../lib/pins';
 import { canShare, requestShare } from '../lib/share';
 
 export function Folders() {
@@ -28,7 +29,9 @@ export function Folders() {
     const cmp = { name: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => a[0].localeCompare(b[0], undefined, { numeric: true }), size: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => sz(b[1]) - sz(a[1]), count: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => b[1].length - a[1].length, newest: (a: [string, MediaItem[]], b: [string, MediaItem[]]) => nw(b[1]) - nw(a[1]) }[fsort];
     return [...g.entries()].sort(cmp);
   }, [all, fsort]);
-  const visible = groups.filter(([f]) => lib.showHidden || !lib.hiddenFolders.includes(f));
+  // pinned folders first; the sort is stable, so the chosen order stays inside both parts
+  const visible = useMemo(() => groups.filter(([f]) => lib.showHidden || !lib.hiddenFolders.includes(f))
+    .sort((a, b) => Number(isPinned(lib.pinnedFolders, b[0])) - Number(isPinned(lib.pinnedFolders, a[0]))), [groups, lib.showHidden, lib.hiddenFolders, lib.pinnedFolders]);
   const hide = (f: string) => patchSettings({ library: { hiddenFolders: lib.hiddenFolders.includes(f) ? lib.hiddenFolders.filter((x) => x !== f) : [...lib.hiddenFolders, f] } });
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState(false);
@@ -64,18 +67,20 @@ export function Folders() {
             const size = items.reduce((a, m) => a + m.size, 0), dur = items.reduce((a, m) => a + (m.duration || 0), 0);
             const hidden = lib.hiddenFolders.includes(f);
             const name = f.split('/').pop() || f;
+            const pinned = isPinned(lib.pinnedFolders, f);
             const menu = () => openItemMenu({
               kind: 'Folder', name, sub: `${items.length} file${items.length > 1 ? 's' : ''} · ${fmtSize(size)} · ${f}`, media: items.map((m) => m.key),
               open: { label: 'Open folder', run: () => nav(`/videos?f=${q(f)}`) }, select: () => { setMode(true); toggle(f); },
               moved: () => { if (hidden) hide(f); },
-              extra: [{ icon: hidden ? <Eye /> : <EyeOff />, label: hidden ? 'Unhide folder' : 'Hide folder', run: () => hide(f) }],
+              extra: [{ icon: pinned ? <PinOff /> : <Pin />, label: pinned ? 'Unpin folder' : 'Pin folder to top', sub: pinned ? undefined : `Stays first here and in the Vault file browser`, run: () => togglePin(f) },
+                { icon: hidden ? <Eye /> : <EyeOff />, label: hidden ? 'Unhide folder' : 'Hide folder', run: () => hide(f) }],
             });
             if (lib.folderView === 'list') return (
               <div key={f} className={`flex items-center gap-3 rounded-2xl p-3 ${sel.has(f) ? 'bg-primary/30 ring-1 ring-secondary' : 'bg-surface'}`}>
                 {selecting && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/30">{sel.has(f) && <Check size={14} />}</span>}
                 <button className="flex min-w-0 flex-1 items-center gap-3 text-left" {...gesture}>
                   <div className="rounded-xl bg-primary/20 p-2.5 text-secondary"><Folder size={22} /></div>
-                  <div className="min-w-0"><div className="truncate text-sm font-medium">{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} item{items.length > 1 ? 's' : ''} · {fmtSize(size)} · {fmtTime(dur)}</div></div>
+                  <div className="min-w-0"><div className="truncate text-sm font-medium">{pinned && <Pin size={12} aria-label="Pinned" className="mr-1 inline text-secondary" />}{f.split('/').pop()}</div><div className="truncate text-xs text-muted">{f} · {items.length} item{items.length > 1 ? 's' : ''} · {fmtSize(size)} · {fmtTime(dur)}</div></div>
                 </button>
                 {!selecting && canShare() && <button aria-label={`Share folder ${f.split('/').pop()}`} className="p-1" onClick={() => void requestShare(items.map((m) => m.key))}><Share2 size={18} className="text-secondary" /></button>}
                 {!selecting && <button aria-label={hidden ? 'Unhide folder' : 'Hide folder'} onClick={() => hide(f)}>{hidden ? <Eye size={18} className="text-muted" /> : <EyeOff size={18} className="text-muted" />}</button>}
@@ -91,7 +96,7 @@ export function Folders() {
                     {selecting && <span className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-full ${sel.has(f) ? 'bg-secondary text-black' : 'bg-black/60'}`}>{sel.has(f) && <Check size={16} />}</span>}
                     {hidden && <span className={`absolute top-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px] ${selecting ? 'right-3' : 'left-3'}`}>Hidden</span>}
                     <div className="absolute inset-x-3 bottom-2.5">
-                      <div className={`truncate font-semibold drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{f.split('/').pop()}</div>
+                      <div className={`truncate font-semibold drop-shadow ${big ? 'text-base' : 'text-sm'}`}>{pinned && <Pin size={13} aria-label="Pinned" className="mr-1 inline text-secondary" />}{f.split('/').pop()}</div>
                       <div className="mt-0.5 truncate text-[11px] text-white/75">{items.length} file{items.length > 1 ? 's' : ''} · {fmtSize(size)}{dur ? ` · ${fmtTime(dur)}` : ''}</div>
                     </div>
                   </div>

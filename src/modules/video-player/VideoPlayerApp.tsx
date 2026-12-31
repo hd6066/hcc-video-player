@@ -24,6 +24,7 @@ import { nav, replace, useRoute } from './lib/router';
 import { player, usePlayer, closeVaultPlayback } from './engine/player';
 import { setBackgroundGate } from './lib/mediastore';
 import { initBackButton } from './lib/backButton';
+import { initPlayerKeys } from './lib/playerKeys';
 import { initOpenWith } from './lib/openWith';
 import { clearThumbCache } from './lib/files';
 import { getSettings, patchSettings } from './settings';
@@ -113,6 +114,7 @@ export function VideoPlayerApp() {
   const [recover, setRecover] = useState<{ key: string; t: number; queue: string[] } | null>(null);
 
   useEffect(() => initBackButton(), []);
+  useEffect(() => initPlayerKeys(), []);
   useEffect(() => { initSidecarSync(); }, []);
   useEffect(() => initOpenWith(), []);
   // One-time: older installs kept the "HCC web player" engine, which cannot play MKV/TS in the phone's WebView. Switch to the native player once; the user can change it back in Settings > Decoder.

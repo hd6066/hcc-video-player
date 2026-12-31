@@ -91,6 +91,12 @@ const CHECKS = [
   'Vault: fingerprint switch on in Vault settings, leave and come back: the fingerprint opens it', 'Vault: add a new fingerprint on the phone: the Vault asks for the PIN and says fingerprint unlock is off',
   'Move to Vault: the 3-dot menu on a video, a song, a photo and a folder moves it; it leaves the Library and the Gallery',
   'Vault > Add files > Browse folders and files: open a folder, sort, search, preview, tick and move; Back steps one level at a time',
+  'Native player: swipe the second button row, press Move to Vault, enter the PIN: that video moves (also after Next to another video)',
+  'Folders: pin a folder from its menu; it stays first, also in the Vault file browser and after reopening the app',
+  'Subtitles: with All files access on, put a .srt with the same name next to a video and play it: the subtitle shows by itself (native and web player)',
+  'Headphones: play a video and a song, pull out the earphones (or switch off the earbuds): playback pauses both times',
+  'Buttons: earbud / headset play-pause and next, and a keyboard (Space, arrows) control the player, also with the screen off',
+  'Lock: lock the screen in the player, press Back once (it stays), press Back twice quickly (it leaves)',
 ] as const;
 type Mark = 'pass' | 'fail' | undefined;
 const CK = 'hcc.checklist3';

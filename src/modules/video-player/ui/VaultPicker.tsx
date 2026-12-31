@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownUp, Check, ChevronLeft, ChevronRight, Eye, FileImage, Folder, Grid2X2, List, Lock, Minus, Music, Search, X } from 'lucide-react';
+import { ArrowDownUp, Check, ChevronLeft, ChevronRight, Eye, FileImage, Folder, Grid2X2, List, Lock, Minus, Music, Pin, PinOff, Search, X } from 'lucide-react';
 import { db } from '../db';
 import { Empty, Row, Sheet, ToggleRow } from './ui';
 import { Thumb } from './MediaViews';
@@ -9,6 +9,7 @@ import { addImagesToVault, addMediaToVault } from '../lib/vaultMove';
 import { patchSettings, useSettings } from '../settings';
 import { player } from '../engine/player';
 import { toast } from '../lib/toast';
+import { cleanFolder, isPinned, togglePin } from '../lib/pins';
 import { fmtSize, fmtTime } from '../lib/util';
 import type { ImageItem, MediaItem } from '../types';
 
@@ -32,15 +33,14 @@ const readPref = (): Pref => {
   try { const p = JSON.parse(localStorage.getItem(PREF) || '{}'); return { by: SORTS.some((s) => s[0] === p.by) ? p.by : 'name', desc: !!p.desc, grid: !!p.grid }; }
   catch { return { by: 'name', desc: false, grid: false }; }
 };
-const clean = (f: string) => f.replace(/\/+$/, '') || 'Device';
 const leaf = (f: string) => f.split('/').filter(Boolean).pop() || f;
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 function sorter<T extends { name: string; size: number; duration: number; date: number }>(by: SortBy, desc: boolean) {
   const d = desc ? -1 : 1;
   return (a: T, b: T) => (by === 'name' ? d * byName(a.name, b.name) : d * (a[by] - b[by]) || byName(a.name, b.name));
 }
-const fromMedia = (m: MediaItem): PFile => ({ key: m.key, name: m.name, folder: clean(m.folder), kind: m.kind, size: m.size || 0, duration: m.duration || 0, date: m.lastModified || m.addedAt || 0, url: m.url, media: m });
-const fromImage = (i: ImageItem): PFile => ({ key: i.key, name: i.name, folder: clean(i.folder), kind: 'photo', size: i.size || 0, duration: 0, date: i.lastModified || i.addedAt || 0, url: i.url, image: i });
+const fromMedia = (m: MediaItem): PFile => ({ key: m.key, name: m.name, folder: cleanFolder(m.folder), kind: m.kind, size: m.size || 0, duration: m.duration || 0, date: m.lastModified || m.addedAt || 0, url: m.url, media: m });
+const fromImage = (i: ImageItem): PFile => ({ key: i.key, name: i.name, folder: cleanFolder(i.folder), kind: 'photo', size: i.size || 0, duration: 0, date: i.lastModified || i.addedAt || 0, url: i.url, image: i });
 
 /** Full-screen file browser inside the Vault: folders, then the files in them, with search, sort, filters and multi-select. */
 export function VaultPicker({ section, realOk, busy, setBusy, onClose }: { section: 1 | 2; realOk: boolean; busy: boolean; setBusy: (v: boolean) => void; onClose: () => void }) {
@@ -76,8 +76,9 @@ export function VaultPicker({ section, realOk, busy, setBusy, onClose }: { secti
     const g = new Map<string, PFile[]>();
     for (const f of pool) { const l = g.get(f.folder); if (l) l.push(f); else g.set(f.folder, [f]); }
     const list: PFolder[] = [...g.entries()].map(([path, files]) => ({ path, name: leaf(path), files, size: files.reduce((t, f) => t + f.size, 0), duration: files.reduce((t, f) => t + f.duration, 0), date: files.reduce((t, f) => Math.max(t, f.date), 0) }));
-    return list.sort(sorter<PFolder>(pref.by, pref.desc));
-  }, [pool, pref.by, pref.desc]);
+    // pinned folders first (stable sort keeps the chosen order inside both parts)
+    return list.sort(sorter<PFolder>(pref.by, pref.desc)).sort((a, b) => Number(isPinned(cfg.library.pinnedFolders, b.path)) - Number(isPinned(cfg.library.pinnedFolders, a.path)));
+  }, [pool, pref.by, pref.desc, cfg.library.pinnedFolders]);
   const shownFolders = dir !== null ? [] : needle ? folders.filter((f) => f.path.toLowerCase().includes(needle)) : folders;
   const files = useMemo(() => {
     let l = dir !== null ? pool.filter((f) => f.folder === dir) : needle ? pool : [];
@@ -136,13 +137,15 @@ export function VaultPicker({ section, realOk, busy, setBusy, onClose }: { secti
   const sub = (f: PFile) => [fmtSize(f.size), f.duration ? fmtTime(f.duration) : '', f.date ? new Date(f.date).toLocaleDateString() : ''].filter(Boolean).join(' · ');
   const folderSub = (f: PFolder) => `${f.files.length} file${f.files.length > 1 ? 's' : ''} · ${fmtSize(f.size)}`;
 
+  const pinMark = (f: PFolder) => isPinned(cfg.library.pinnedFolders, f.path) && <Pin size={12} aria-label="Pinned" className="mr-1 inline text-secondary" />;
+
   const folderView = () => (pref.grid ? (
     <div className="grid grid-cols-2 gap-3">
       {shownFolders.map((f) => (
         <div key={f.path} className={`relative overflow-hidden rounded-2xl bg-surface ${state(f.files) ? 'ring-2 ring-primary' : ''}`}>
           <button className="block w-full text-left active:opacity-80" aria-label={`Open folder ${f.name}`} onClick={() => open(f.path)}>
             {picture(f.files[0], 'aspect-[4/3] w-full', true)}
-            <span className="block p-2.5"><span className="block truncate text-sm font-semibold">{f.name}</span><span className="block truncate text-[11px] text-muted">{folderSub(f)}</span></span>
+            <span className="block p-2.5"><span className="block truncate text-sm font-semibold">{pinMark(f)}{f.name}</span><span className="block truncate text-[11px] text-muted">{folderSub(f)}</span></span>
           </button>
           <button aria-label={`Select folder ${f.name}`} aria-pressed={state(f.files) === 2} className="absolute left-1 top-1 p-1.5" onClick={() => toggleAll(f.files)}>{tick(state(f.files), true)}</button>
         </div>))}
@@ -153,7 +156,7 @@ export function VaultPicker({ section, realOk, busy, setBusy, onClose }: { secti
         <div key={f.path} className={`flex items-center gap-1 rounded-2xl bg-surface pr-1 ${state(f.files) ? 'ring-2 ring-primary' : ''}`}>
           <button className="flex min-w-0 flex-1 items-center gap-3 p-2.5 text-left active:opacity-80" aria-label={`Open folder ${f.name}`} onClick={() => open(f.path)}>
             <span className="relative h-12 w-14 shrink-0 overflow-hidden rounded-xl">{picture(f.files[0], 'h-full w-full', true)}<span className="absolute bottom-0 left-0 rounded-tr-lg bg-black/70 p-1 text-secondary"><Folder size={12} /></span></span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{f.name}</span><span className="block truncate text-[11px] text-muted">{folderSub(f)}</span><span className="block truncate text-[10px] text-muted/70">{f.path}</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{pinMark(f)}{f.name}</span><span className="block truncate text-[11px] text-muted">{folderSub(f)}</span><span className="block truncate text-[10px] text-muted/70">{f.path}</span></span>
             <ChevronRight size={16} className="shrink-0 text-muted" />
           </button>
           <button aria-label={`Select folder ${f.name}`} aria-pressed={state(f.files) === 2} className="p-2.5" onClick={() => toggleAll(f.files)}>{tick(state(f.files))}</button>
@@ -198,6 +201,9 @@ export function VaultPicker({ section, realOk, busy, setBusy, onClose }: { secti
           <h2 className="truncate text-[17px] font-bold">{dir === null ? 'Add to Vault' : leaf(dir)}</h2>
           <p className="truncate text-[11px] text-muted">{dir === null ? `${shownFolders.length} folder(s) · ${pool.length} file(s)` : dir}</p>
         </div>
+        {dir !== null && (isPinned(cfg.library.pinnedFolders, dir)
+          ? <button aria-label="Unpin folder" aria-pressed className="rounded-full bg-primary/30 p-2 text-secondary" onClick={() => togglePin(dir)}><PinOff size={18} /></button>
+          : <button aria-label="Pin folder to top" aria-pressed={false} className="rounded-full bg-surface p-2" onClick={() => { togglePin(dir); toast('Folder pinned: it stays first in this list'); }}><Pin size={18} /></button>)}
         <button aria-label="Sort" className="rounded-full bg-surface p-2" onClick={() => setSorting(true)}><ArrowDownUp size={18} /></button>
         <button aria-label={pref.grid ? 'List view' : 'Grid view'} className="rounded-full bg-surface p-2" onClick={() => setPref({ grid: !pref.grid })}>{pref.grid ? <List size={18} /> : <Grid2X2 size={18} />}</button>
       </header>

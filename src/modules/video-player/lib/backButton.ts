@@ -10,8 +10,14 @@ const parentOf = (p: string) => { const i = p.lastIndexOf('/'); return i <= 0 ? 
  *  (sheet -> page -> parent page -> Home) and only leaves after a second press on Home. */
 export function initBackButton(): () => void {
   if (!Capacitor.isNativePlatform()) return () => {};
-  let lastHomePress = 0;
+  let lastHomePress = 0, lastLockPress = 0;
   const handle = App.addListener('backButton', () => {
+    // screen controls locked: one accidental Back does nothing, two in a row unlock and go back
+    if (currentPath().split('?')[0] === '/play' && player.getState().locked) {
+      if (Date.now() - lastLockPress >= 2000) { lastLockPress = Date.now(); toast('Screen is locked. Press back again to leave'); return; }
+      lastLockPress = 0;
+      player.setLocked(false);
+    }
     // a sheet / selection guard entry is on top: popping it closes that sheet (see useBackGuard)
     if ((history.state as { hccGuard?: number } | null)?.hccGuard) { history.back(); return; }
     const path = currentPath();
@@ -21,7 +27,6 @@ export function initBackButton(): () => void {
       toast('Press back again to exit');
       return;
     }
-    if (path.startsWith('/play') && player.state.locked) { toast('Screen is locked'); return; }
     const before = location.hash;
     history.back();
     // nothing earlier in history (app opened straight on this page): go to its parent instead of leaving the app

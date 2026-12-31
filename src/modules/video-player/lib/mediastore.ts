@@ -29,7 +29,9 @@ interface Plugin {
   openExternal(o: { kind: string; id: number }): Promise<void>;
   shareMedia(o: { kind: string; ids: number[] }): Promise<void>;
   takeOpenIntent(): Promise<{ uri?: string; name?: string; mime?: string }>;
-  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string; marksIn?: string; subsIn?: string; subStyle?: string; seekStep?: number; speedDef?: number; loop?: string; aspect?: string; autoSkip?: boolean; skipsIn?: string; studyIn?: string; shareOk?: string; bgAudio?: boolean }): Promise<{ study?: string[]; marks?: { i: number; ms: number }[]; subs?: { i: number; uri: string; name: string }[]; positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
+  /** Subtitle files lying next to videos. Missing in builds made before Patch 104. */
+  findSubtitles(o: { items: { i: number; id: number }[]; data?: boolean }): Promise<{ allowed: boolean; files: { i: number; name: string; uri: string; data?: string }[] }>;
+  openNative(o: { uri: string; title: string; startMs: number; headers?: Record<string, string>; queue?: { uri: string; title: string; startMs: number }[]; index?: number; decoder?: string; marksIn?: string; subsIn?: string; subStyle?: string; seekStep?: number; speedDef?: number; loop?: string; aspect?: string; autoSkip?: boolean; skipsIn?: string; studyIn?: string; shareOk?: string; vaultOk?: string; bgAudio?: boolean; pauseOnUnplug?: boolean }): Promise<{ vaultIndex?: number; study?: string[]; marks?: { i: number; ms: number }[]; subs?: { i: number; uri: string; name: string }[]; positionMs?: number; durationMs?: number; ended?: boolean; error?: string; items?: { positionMs: number; durationMs: number; done: boolean }[]; index?: number }>;
   getVolume(): Promise<{ value: number }>;
   setVolume(o: { value: number }): Promise<void>;
   getBrightness(): Promise<{ value: number }>;
@@ -45,6 +47,7 @@ interface Plugin {
   setAutoPip(o: { enabled: boolean; w: number; h: number; playing?: boolean }): Promise<void>;
   enterPip(o: { w: number; h: number }): Promise<void>;
   startBackground(o: { title: string; playing?: boolean }): Promise<void>;
+  mediaKeys(o: { active: boolean; title?: string; playing?: boolean }): Promise<void>;
   stopBackground(): Promise<void>;
   addListener(ev: 'bgAction', cb: (e: { action: string }) => void): Promise<{ remove(): Promise<void> }>;
   addListener(ev: 'pip', cb: (e: { active: boolean }) => void): Promise<{ remove(): Promise<void> }>;

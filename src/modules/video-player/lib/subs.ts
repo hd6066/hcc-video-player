@@ -69,10 +69,13 @@ export const cuesToSrt = (cues: Cue[]) =>
   cues.map((c, i) => `${i + 1}\n${srtTs(c.s)} --> ${srtTs(c.e)}\n${c.text}\n`).join('\n');
 
 const LANGS: Record<string, string> = { english: 'en', hindi: 'hi', spanish: 'es', french: 'fr', german: 'de', arabic: 'ar', urdu: 'ur', bengali: 'bn' };
+const THREE: Record<string, string> = { eng: 'en', hin: 'hi', urd: 'ur', ben: 'bn', tam: 'ta', tel: 'te', mar: 'mr', guj: 'gu', spa: 'es', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de', ara: 'ar', rus: 'ru', jpn: 'ja', kor: 'ko', chi: 'zh', zho: 'zh' };
 export function langFromName(name: string): string {
-  const lower = name.toLowerCase();
+  // "movie.en.forced.srt" -> the flag words are not the language
+  const lower = name.toLowerCase().replace(/(?:[._\-\s\[(]+(?:forced|sdh|cc)[\])]?)+(?=\.(?:srt|vtt|ass|ssa)$)/, '');
   const m = lower.match(/[._\-\s\[(]([a-z]{2,3})(?:[-_][a-z]{2})?[\])._\-\s]*\.(?:srt|vtt|ass|ssa)$/);
   if (m && /^(en|hi|es|fr|de|ar|ur|bn|ta|te|mr|gu|pt|ru|ja|ko|zh|it|tr|id)$/.test(m[1])) return m[1];
+  if (m && THREE[m[1]]) return THREE[m[1]];
   for (const [w, c] of Object.entries(LANGS)) if (lower.includes(w)) return c;
   return 'und';
 }

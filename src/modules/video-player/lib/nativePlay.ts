@@ -5,6 +5,10 @@ import { getSettings } from '../settings';
 import { decryptText } from './crypto';
 import { nativeShell } from './mediastore';
 import { nativeShareable } from './share';
+import { holdMediaKeys } from './nativePip';
+import { player } from '../engine/player';
+import { moveToVaultFromNative } from './toVault';
+import { byLanguage, findSidecars } from './autoSubs';
 import { isEncFile, safePlayerOk } from './vault';
 import { toast } from './toast';
 import type { MediaItem } from '../types';
@@ -47,8 +51,9 @@ const subKey = (k: string) => `hcc.nsub.${k}`;
 function loadSubs(key: string): SavedSub[] { try { return JSON.parse(localStorage.getItem(subKey(key)) ?? '[]'); } catch { return []; } }
 function saveSub(key: string, uri: string, name: string) { try { const l = loadSubs(key).filter((s) => s.uri !== uri); l.push({ uri, name }); localStorage.setItem(subKey(key), JSON.stringify(l.slice(-5))); } catch { /* storage unavailable */ } }
 
-/** Opens the native player (with the whole queue, so next / previous / auto-next work) and stores every item's resume position afterwards. */
-export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<boolean> {
+/** Opens the native player (with the whole queue, so next / previous / auto-next work) and stores every item's resume position afterwards.
+ *  Returns 'left' when "Move to Vault" was pressed and the web player route under it was already closed (do not go back again). */
+export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<boolean | 'left'> {
   const uri = nativeUri(m); if (!uri) return false;
   let headers: Record<string, string> | undefined;
   if (m.authEnc) { try { headers = JSON.parse(await decryptText(m.authEnc)); } catch { toast('Saved credentials could not be decrypted'); } }
@@ -65,7 +70,11 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     // bookmarks / chapters / doubts of every queued video, and external subtitles chosen earlier
     const marks = await db.bookmarks.where('key').anyOf(part.map((x) => x.key)).toArray();
     const marksIn = JSON.stringify(marks.map((b) => ({ i: part.findIndex((x) => x.key === b.key), t: Math.floor(b.t), l: b.label || b.kind })).filter((b) => b.i >= 0));
-    const subsIn = JSON.stringify(part.flatMap((x, i) => loadSubs(x.key).map((s) => ({ i, uri: s.uri, name: s.name }))));
+    const chosen = part.flatMap((x, i) => loadSubs(x.key).map((s) => ({ i, uri: s.uri, name: s.name })));
+    // files found next to the videos; the native player shows the first one, so they are only sent when subtitles are on by default
+    const sub = getSettings().subtitle;
+    const found = sub.autoDetect && sub.enabled ? byLanguage((await findSidecars(part)).files) : [];
+    const subsIn = JSON.stringify([...chosen, ...found.filter((f) => !chosen.some((c) => c.i === f.i && c.name === f.name)).map((f) => ({ i: f.i, uri: f.uri, name: f.name }))]);
     const sk = await db.skips.bulkGet(part.map((x) => x.key));
     const skipsIn = JSON.stringify(sk.map((r, i) => {
       if (!r) return null;
@@ -93,7 +102,10 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
     });
     const t0 = Date.now();
     const pbs = getSettings().playback;
-    const r = await nativeShell.openNative({ seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, bgAudio: pbs.backgroundAudio, shareOk: part.map((x) => (nativeShareable(x) ? '1' : '0')).join(''), uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
+    // music left playing in the mini player would sound on top of the video, and earbud buttons must reach the new player
+    if (player.getState().playing) player.pause();
+    holdMediaKeys(true);
+    const r = await nativeShell.openNative({ pauseOnUnplug: pbs.pauseOnUnplug, seekStep: pbs.seekStep, speedDef: pbs.defaultSpeed, loop: pbs.loop, aspect: pbs.aspect, autoSkip: pbs.autoSkipIntro, skipsIn, studyIn, bgAudio: pbs.backgroundAudio, shareOk: part.map((x) => (nativeShareable(x) ? '1' : '0')).join(''), vaultOk: part.map((x) => (S.admin.features.privateFolder && !x.private ? '1' : '0')).join(''), uri, title: m.name, startMs, headers, queue: part.length > 1 ? queue : undefined, index, decoder: getSettings().playback.decoder, marksIn, subsIn, subStyle: JSON.stringify(getSettings().subtitle) });
     for (const mk of r.marks ?? []) {
       const it = part[mk.i]; if (!it || (getSettings().security.privateMode && !it.private)) continue;
       await db.bookmarks.add({ key: it.key, t: mk.ms / 1000, label: 'Bookmark (native player)', kind: 'bookmark', createdAt: Date.now() });
@@ -148,9 +160,15 @@ export async function playNative(m: MediaItem, queueKeys?: string[]): Promise<bo
       }
     } catch { /* analytics must never break the player */ }
     if (r.error) toast(`Native player error: ${r.error}`, 6000);
+    // "Move to Vault" was pressed in the player: positions are saved above, so they move into the Vault with the file
+    const moveIt = r.vaultIndex != null ? part[r.vaultIndex] : undefined;
+    if (moveIt && (await moveToVaultFromNative(moveIt.key))) return 'left';
     return true;
   } catch (e) {
     toast((e as Error).message || 'Could not open the native player', 5000);
     return false;
+  } finally {
+    holdMediaKeys(false);
+    player.syncMediaKeys();
   }
 }

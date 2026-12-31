@@ -110,6 +110,71 @@ public class HccMediaStorePlugin extends Plugin {
         imageState(call);
     }
 
+    /**
+     * Subtitle files lying next to videos on the phone. items: [{i, id}] with MediaStore video ids; data=true also returns the
+     * file's bytes (base64) for the web player. Android 11+ shows such files to an app only with "All files access".
+     */
+    @PluginMethod
+    public void findSubtitles(final PluginCall call) {
+        final boolean allowed = Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+        final JSArray items = call.getArray("items");
+        final boolean data = Boolean.TRUE.equals(call.getBoolean("data", false));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                JSObject r = new JSObject();
+                JSArray files = new JSArray();
+                r.put("allowed", allowed);
+                r.put("files", files);
+                try {
+                    if (allowed && items != null) {
+                        java.util.Map<String, File[]> cache = new java.util.HashMap<>();
+                        int total = 0;
+                        for (int k = 0; k < items.length() && k < 200 && total < 300; k++) {
+                            JSONObject it = items.getJSONObject(k);
+                            File video = videoFile(it.optLong("id", -1));
+                            if (video == null) continue;
+                            for (File f : HccSubFinder.find(video, cache)) {
+                                JSObject o = new JSObject();
+                                o.put("i", it.optInt("i", 0));
+                                o.put("name", f.getName());
+                                o.put("uri", Uri.fromFile(f).toString());
+                                if (data) o.put("data", Base64.encodeToString(readAll(f), Base64.NO_WRAP));
+                                files.put(o);
+                                total++;
+                            }
+                        }
+                    }
+                    call.resolve(r);
+                } catch (Exception e) {
+                    call.reject("Could not look for subtitle files: " + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
+    @SuppressWarnings("deprecation")
+    private File videoFile(long id) {
+        if (id < 0) return null;
+        Uri u = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+        try (Cursor c = getContext().getContentResolver().query(u, new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return new File(c.getString(0));
+        } catch (Exception ignored) {
+            // gone from the phone: nothing to look for
+        }
+        return null;
+    }
+
+    private static byte[] readAll(File f) throws java.io.IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0 && out.size() <= HccSubFinder.MAX_BYTES) out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
     @SuppressWarnings("deprecation")
     @PluginMethod
     public void scanImages(PluginCall call) {
@@ -164,6 +229,49 @@ public class HccMediaStorePlugin extends Plugin {
     @Override
     public void load() {
         inst = this;
+        // earphones pulled out / earbuds disconnected: the web player is told and decides (setting) whether to pause
+        noisy = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context c, Intent i) {
+                if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) dispatchBgAction("noisy");
+            }
+        };
+        try {
+            android.content.IntentFilter f = new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (android.os.Build.VERSION.SDK_INT >= 33) getContext().registerReceiver(noisy, f, android.content.Context.RECEIVER_NOT_EXPORTED);
+            else getContext().registerReceiver(noisy, f);
+        } catch (Exception ignored) {
+            noisy = null;
+        }
+    }
+
+    private android.content.BroadcastReceiver noisy;
+
+    @Override
+    protected void handleOnDestroy() {
+        if (noisy != null) {
+            try {
+                getContext().unregisterReceiver(noisy);
+            } catch (Exception ignored) {
+                // already gone
+            }
+            noisy = null;
+        }
+        HccMediaKeys.release();
+        super.handleOnDestroy();
+    }
+
+    /** Earbud / headset buttons for the web player: hold a media session while it has something loaded. */
+    @PluginMethod
+    public void mediaKeys(final PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("active", false));
+        final boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
+        final String title = call.getString("title", "");
+        getActivity().runOnUiThread(() -> {
+            if (on) HccMediaKeys.update(getContext(), title, playing);
+            else HccMediaKeys.release();
+            call.resolve();
+        });
     }
 
     static boolean pipPlaying = true;
@@ -573,8 +681,11 @@ public class HccMediaStorePlugin extends Plugin {
             i.putExtra("skipsIn", call.getString("skipsIn", ""));
             i.putExtra("studyIn", call.getString("studyIn", ""));
             i.putExtra("shareOk", call.getString("shareOk", ""));
+            i.putExtra("vaultOk", call.getString("vaultOk", ""));
             Boolean bgAudioV = call.getBoolean("bgAudio", false);
             i.putExtra("bgAudio", bgAudioV != null && bgAudioV.booleanValue());
+            Boolean unplugV = call.getBoolean("pauseOnUnplug", true);
+            i.putExtra("pauseOnUnplug", unplugV == null || unplugV.booleanValue());
             JSArray qa = call.getArray("queue");
             if (qa != null && qa.length() > 0) {
                 int n = qa.length();
@@ -610,6 +721,8 @@ public class HccMediaStorePlugin extends Plugin {
             o.put("durationMs", d.getLongExtra("durationMs", 0L));
             o.put("ended", d.getBooleanExtra("ended", false));
             o.put("error", d.getStringExtra("error") == null ? "" : d.getStringExtra("error"));
+            int vaultIndex = d.getIntExtra("vaultIndex", -1);
+            if (vaultIndex >= 0) o.put("vaultIndex", vaultIndex);
             long[] qp = d.getLongArrayExtra("qPos");
             long[] qd = d.getLongArrayExtra("qDur");
             boolean[] qn = d.getBooleanArrayExtra("qDone");
